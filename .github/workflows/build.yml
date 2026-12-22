@@ -1,0 +1,74 @@
+name: Build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+concurrency: release
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      v: ${{ steps.v.outputs.v }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          LAST=$(gh release list --limit 1 --json tagName -q '.[0].tagName')
+          echo "v=$(python3 .github/version.py "$LAST")" >> "$GITHUB_OUTPUT"
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        gd: ['2.2081', '2.2091']
+        target: [Win64, Android64]
+        include:
+          - { gd: '2.2081', sdk: v5.7.1 }
+          - { gd: '2.2091', sdk: v6.1.0 }
+    runs-on: ${{ matrix.target == 'Win64' && 'windows-latest' || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set mod version
+        shell: bash
+        run: python .github/version.py --write "${{ needs.version.outputs.v }}"
+      - name: Set game version
+        shell: bash
+        run: |
+          python -c "import json;m=json.load(open('mod.json'));m['geode']='${{ matrix.sdk }}'[1:];m['gd']={'win':'${{ matrix.gd }}','android':'${{ matrix.gd }}'};json.dump(m,open('mod.json','w'),indent=2)"
+      - uses: geode-sdk/build-geode-mod@main
+        with:
+          sdk: ${{ matrix.sdk }}
+          target: ${{ matrix.target }}
+      - name: Collect package
+        shell: bash
+        run: mkdir out && find . -name '*.geode' -not -path './out/*' -exec cp {} out/ \;
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gd-${{ matrix.gd }}-${{ matrix.target }}
+          path: out/*.geode
+          if-no-files-found: error
+  package:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - run: python3 .github/version.py --write "${{ needs.version.outputs.v }}"
+      - run: python3 .github/merge.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MOZ-Unit-Alpha
+          path: '*.geode'
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(python3 -c "import json;print(json.load(open('mod.json'))['version'])")
+          awk '/^# /{n++} n==1' changelog.md > notes.md
+          gh release create "$V" *.geode --title "MOZ Unit Alpha $V" --notes-file notes.md --target "$GITHUB_SHA" --latest

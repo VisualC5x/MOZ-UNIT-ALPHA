@@ -1,0 +1,13 @@
+# v2.0.0-alpha.1
+- Practice mode remembers way more about your player now, so respawns should feel right.
+- Frame advance is here (V and C on PC, FA and Step buttons on phone).
+- Added a little speed control.
+- Only 64-bit now.
+- Practice deaths only redo the bit after your checkpoint, the rest of the macro stays put.
+- Record starts right where you are and runs until you hit Stop.
+- Ok so this one is basically a fresh start, I rebuilt the mod from zero.
+- You can record P1 and P2 on their own now. The other guy gets hidden and can't die while you do it.
+- Dying in practice doesn't wipe your macro anymore.
+- Finish the level and it saves by itself.
+- Stick P1 and P2 together with Combine, then hit Play both.
+- New banana icon, new button, scrolling menu. Numpad 6 opens it on PC.
