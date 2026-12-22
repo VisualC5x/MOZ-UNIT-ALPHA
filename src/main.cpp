@@ -37,12 +37,16 @@ static void showPlayers(GJBaseGameLayer* l) {
     if (l->m_player2 && l->m_gameState.m_isDualMode) l->m_player2->setVisible(true);
 }
 
-static std::filesystem::path fileFor(PlayLayer* pl, std::string const& slot) {
+static std::string fileName(PlayLayer* pl, std::string const& slot) {
     std::string name = pl ? std::string(pl->m_level->m_levelName) : Mod::get()->getSavedValue<std::string>("level");
     for (auto& c : name) if (!std::isalnum(static_cast<unsigned char>(c)) && c != ' ' && c != '-') c = '_';
     int id = pl ? pl->m_level->m_levelID.value() : Mod::get()->getSavedValue<int>("id");
-    if (!g_name.empty()) return Mod::get()->getSaveDir() / fmt::format("{}_{}.gdr", g_name, slot);
-    return Mod::get()->getSaveDir() / fmt::format("{}_{}_{}.gdr", name, id, slot);
+    if (!g_name.empty()) return fmt::format("{}_{}.gdr", g_name, slot);
+    return fmt::format("{}_{}_{}.gdr", name, id, slot);
+}
+
+static auto fileFor(PlayLayer* pl, std::string const& slot) {
+    return Mod::get()->getSaveDir() / fileName(pl, slot);
 }
 
 static void notify(std::string const& text) { Notification::create(text)->show(); }
@@ -71,8 +75,9 @@ static void save(std::string const& slot) {
         {"inputs", inputs}, {"mozFixes", fixes}
     });
     auto path = fileFor(pl, slot);
+    auto name = fileName(pl, slot);
     auto res = utils::file::writeString(path, root.dump(matjson::NO_INDENTATION));
-    notify(res ? "Saved " + utils::string::pathToString(path.filename()) : "Save failed");
+    notify(res ? "Saved " + name : "Save failed");
 }
 
 static bool load(std::string const& slot) {
@@ -244,12 +249,20 @@ class $modify(MozPlay, PlayLayer) {
         m_uiLayer->addChild(hud, 100);
     }
 
+#if GEODE_COMP_GD_VERSION >= 22090
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
+#else
     bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
+#endif
         if (level) {
             Mod::get()->setSavedValue<std::string>("level", level->m_levelName);
             Mod::get()->setSavedValue<int>("id", level->m_levelID.value());
         }
+#if GEODE_COMP_GD_VERSION >= 22090
+        return PlayLayer::init(level, dontCreateObjects);
+#else
         return PlayLayer::init(level, useReplay, dontCreateObjects);
+#endif
     }
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
@@ -468,7 +481,8 @@ class MozMenu : public geode::Popup {
     bool init() {
         if (!Popup::init(430.f, 292.f)) return false;
         m_bgSprite->setVisible(false);
-        this->setCloseButtonSpr(text("x", .8f));
+        auto close = CCSprite::createWithSpriteFrameName("GJ_closeBtn_001.png");
+        this->setCloseButtonSpr(close, .6f);
         put(m_mainLayer, CCSprite::create("panel.png"_spr), 215.f, 146.f);
         auto logo = CCSprite::create("btn.png"_spr);
         logo->setScale(28.f / logo->getContentSize().height);

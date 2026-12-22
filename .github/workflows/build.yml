@@ -71,4 +71,15 @@ jobs:
         run: |
           V=$(python3 -c "import json;print(json.load(open('mod.json'))['version'])")
           awk '/^# /{n++} n==1' changelog.md > notes.md
+          if [ -f release-fa.md ]; then { cat release-fa.md; echo; cat notes.md; } > all.md; mv all.md notes.md; fi
           gh release create "$V" *.geode --title "MOZ Unit Alpha $V" --notes-file notes.md --target "$GITHUB_SHA" --latest
+      - name: Keep the changelog history
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add changelog.md mod.json
+          git rm -q --ignore-unmatch release-fa.md
+          git diff --cached --quiet && exit 0
+          git commit -m "Release notes [skip ci]"
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"
