@@ -1,4 +1,4 @@
-# Next
+# v2.0.0-alpha.9
 **New**
 - Macro list groups: Today, This week, This month, Older, or by first letter. Round smooth scrollbar.
 - SIMPLE MACRO button: a plain bot with no Player 1 / 2 picking.
