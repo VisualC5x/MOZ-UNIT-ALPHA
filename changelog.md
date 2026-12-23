@@ -1,4 +1,4 @@
-# Next
+# v2.0.0-alpha.10
 **New**
 - Matte menu switch (replaces Banana liquid glass).
 - Wider macro list tabs with a count for each kind.
