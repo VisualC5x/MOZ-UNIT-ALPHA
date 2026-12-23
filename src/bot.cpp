@@ -1,0 +1,336 @@
+#include "core.hpp"
+#include "ui.hpp"
+#include <Geode/modify/GJBaseGameLayer.hpp>
+#include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/CCScheduler.hpp>
+#include <Geode/modify/CheckpointObject.hpp>
+#include "practice.hpp"
+
+using namespace moz;
+
+namespace {
+    // layer that drives player object i (0 or 1)
+    int ownerOf(int i) { return state().twoPlayer ? i : 0; }
+
+    void showPlayers(GJBaseGameLayer* l) {
+        if (l->m_player1) l->m_player1->setVisible(true);
+        if (l->m_player2 && l->m_gameState.m_isDualMode) l->m_player2->setVisible(true);
+    }
+
+    void setHud(PlayLayer* pl) {
+        auto& s = state();
+        auto hud = static_cast<CCLabelBMFont*>(pl->m_uiLayer->getChildByID("status"_spr));
+        if (!hud) return;
+        std::string text;
+        if (s.mode == Mode::Record) text = fmt::format("REC  {}  {} inputs", frameOf(pl), s.t[0].in.size() + s.t[1].in.size());
+        else if (s.mode == Mode::Play) text = fmt::format("PLAY  {}", frameOf(pl));
+        if (s.advance) text += fmt::format("{}FRAME ADVANCE  {}/s", text.empty() ? "" : "   ", stepRate());
+        hud->setString(text.c_str());
+    }
+}
+
+namespace moz {
+    int stepRate() { return Mod::get()->getSavedValue<int>("step-rate", 12); }
+    void setStepRate(int v) { Mod::get()->setSavedValue<int>("step-rate", v); }
+
+    bool startRecord() {
+        auto& s = state();
+        auto pl = PlayLayer::get();
+        if (!pl) { notify("Open a level first"); return false; }
+        stopBot(true);
+        bool two = s.twoPlayer;
+        s.rec[0] = two ? s.layer[0] : true;
+        s.rec[1] = two && s.layer[1];
+        if (!two && s.layer[1] && !s.layer[0]) notify("Not a 2 player level, recording Layer 1");
+        bool playbot = Mod::get()->getSavedValue<bool>("playbot", true);
+        for (int p = 0; p < 2; p++) {
+            s.play[p] = two && !s.rec[p] && playbot && !best(p).in.empty();
+            if (s.rec[p]) { s.t[p] = {}; s.last[p] = {}; }
+            else { s.t[p] = best(p); s.last[p] = {}; }
+        }
+        // position fixes of the second icon belong to layer 1 here
+        if (!two) { s.t[1] = {}; s.last[1] = {}; }
+        unsigned f = frameOf(pl);
+        for (auto& t : s.t) t.next = std::lower_bound(t.in.begin(), t.in.end(), f,
+            [](Input const& i, unsigned v) { return i.frame < v; }) - t.in.begin();
+        s.mode = Mode::Record;
+        notify("Recording");
+        return true;
+    }
+
+    bool startPlay() {
+        auto& s = state();
+        auto pl = PlayLayer::get();
+        if (!pl) { notify("Open a level first"); return false; }
+        stopBot(true);
+        bool want[2] = { s.twoPlayer ? s.layer[0] : true, s.twoPlayer && s.layer[1] };
+        auto empty = [&] {
+            for (int p = 0; p < 2; p++) if (want[p] && !best(p).in.empty()) return false;
+            return true;
+        };
+        if (empty()) loadMacro(macroDir() / (currentName() + ".gdr"), want[0], want[1]);
+        if (empty()) { notify("No macro for the picked layers"); return false; }
+        for (int p = 0; p < 2; p++) {
+            s.t[p] = best(p);
+            s.last[p] = {};
+            s.play[p] = want[p] && !s.t[p].in.empty();
+        }
+        s.mode = Mode::Play;
+        pl->resetLevel();
+        notify("Playing");
+        return true;
+    }
+
+    void stopBot(bool quiet) {
+        auto& s = state();
+        if (s.mode == Mode::Record)
+            for (int p = 0; p < 2; p++) if (s.rec[ownerOf(p)]) { s.t[p] = best(p); s.last[p] = {}; }
+        bool was = s.mode != Mode::Idle;
+        s.mode = Mode::Idle;
+        s.rec[0] = s.rec[1] = s.play[0] = s.play[1] = false;
+        if (auto pl = PlayLayer::get()) { showPlayers(pl); setHud(pl); }
+        if (was && !quiet) notify("Stopped");
+    }
+
+    void toggleAdvance() {
+        auto& s = state();
+        s.advance = !s.advance;
+        s.stepOnce = s.stepHeld = false;
+        if (auto pl = PlayLayer::get()) setHud(pl);
+        refreshFrameButtons();
+    }
+
+    void holdStep(bool down) {
+        auto& s = state();
+        if (down && !s.stepHeld && s.advance) {
+            s.stepOnce = true;
+            s.heldFor = s.stepBank = 0;
+        }
+        s.stepHeld = down && s.advance;
+    }
+
+    void refreshFrameButtons() {
+        auto pl = PlayLayer::get();
+        if (!pl) return;
+        auto menu = pl->m_uiLayer->getChildByID("frame-menu"_spr);
+        if (!menu) return;
+        menu->setVisible(Mod::get()->getSettingValue<bool>("frame-buttons"));
+        if (auto fa = menu->getChildByID("advance"_spr))
+            if (auto back = static_cast<CCSprite*>(fa->getChildByIDRecursive("back"_spr)))
+                back->setColor(state().advance ? ui::YELLOW : ui::DARK);
+    }
+}
+
+class $modify(MozGame, GJBaseGameLayer) {
+    void handleButton(bool down, int button, bool isPlayer1) {
+        auto& s = state();
+        auto pl = PlayLayer::get();
+        if (pl && static_cast<GJBaseGameLayer*>(pl) == this && s.mode != Mode::Idle) {
+            int p = (!isPlayer1 && m_levelSettings->m_twoPlayerMode) ? 1 : 0;
+            if (s.play[p] && !s.inject) return;
+            if (s.mode == Mode::Record && s.rec[p]) s.t[p].in.push_back({ frameOf(this), button, down });
+        }
+        GJBaseGameLayer::handleButton(down, button, isPlayer1);
+    }
+
+    void processCommands(float dt, bool isHalfTick, bool isLastTick) {
+        auto& s = state();
+        auto pl = PlayLayer::get();
+        if (!pl || static_cast<GJBaseGameLayer*>(pl) != this || s.mode == Mode::Idle)
+            return GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
+        unsigned f = frameOf(this);
+        for (int p = 0; p < 2; p++) {
+            auto& t = s.t[p];
+            while (s.play[p] && t.next < t.in.size() && t.in[t.next].frame <= f) {
+                auto i = t.in[t.next++];
+                s.inject = true;
+                this->handleButton(i.down, i.button, p == 0);
+                s.inject = false;
+            }
+        }
+        GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
+        PlayerObject* players[2] = { m_player1, m_player2 };
+        for (int i = 0; i < 2; i++) {
+            auto obj = players[i];
+            if (!obj || (i == 1 && !m_gameState.m_isDualMode)) continue;
+            int p = ownerOf(i);
+            auto& t = s.t[i];
+            if (s.mode == Mode::Record && s.rec[p]) {
+                if (obj->m_isDead) continue;
+                if (f >= t.pos.size()) t.pos.resize(f + 1);
+                t.pos[f] = { obj->getPositionX(), obj->getPositionY(), obj->getRotation(), true };
+            } else if (s.play[p]) {
+                if (f < t.pos.size() && t.pos[f].set) {
+                    obj->setPosition({ t.pos[f].x, t.pos[f].y });
+                    obj->setRotation(t.pos[f].rot);
+                }
+            } else if (s.mode == Mode::Record && s.twoPlayer) {
+                obj->setVisible(false);
+            }
+        }
+        setHud(pl);
+    }
+};
+
+class $modify(MozCheckpoint, CheckpointObject) {
+    struct Fields { Snapshot p1, p2; bool saved = false; unsigned frame = 0; };
+};
+
+class $modify(MozScheduler, CCScheduler) {
+    void update(float dt) {
+        auto& s = state();
+        auto pl = PlayLayer::get();
+        if (!pl || pl->m_isPaused) return CCScheduler::update(dt);
+        if (render::active())
+            return render::tick(dt, [this](float step) { CCScheduler::update(step); });
+        if (!s.advance) return CCScheduler::update(dt * s.speed);
+        int steps = 0;
+        if (s.stepOnce) {
+            s.stepOnce = false;
+            steps = 1;
+        } else if (s.stepHeld) {
+            s.heldFor += dt;
+            if (s.heldFor > Mod::get()->getSavedValue<int>("step-delay", 200) / 1000.f) {
+                s.stepBank += dt * stepRate();
+                steps = std::min(static_cast<int>(s.stepBank), 8);
+                s.stepBank = std::min(s.stepBank - steps, 1.f);
+            }
+        }
+        for (int i = 0; i < steps; i++) CCScheduler::update(1.f / 240.f + 0.000001f);
+    }
+};
+
+class $modify(MozPlay, PlayLayer) {
+    void storeCheckpoint(CheckpointObject* cp) {
+        if (cp) {
+            auto f = static_cast<MozCheckpoint*>(cp)->m_fields.self();
+            f->frame = frameOf(this);
+            if (m_player1 && m_player2) {
+                f->p1.save(m_player1);
+                f->p2.save(m_player2);
+                f->saved = true;
+            }
+        }
+        PlayLayer::storeCheckpoint(cp);
+    }
+
+    void loadFromCheckpoint(CheckpointObject* cp) {
+        PlayLayer::loadFromCheckpoint(cp);
+        if (!cp) return;
+        auto f = static_cast<MozCheckpoint*>(cp)->m_fields.self();
+        if (!f->saved) return;
+        f->p1.apply(m_player1);
+        f->p2.apply(m_player2);
+    }
+
+    void setupHasCompleted() {
+        PlayLayer::setupHasCompleted();
+        auto menu = CCMenu::create();
+        menu->setPosition({ 0.f, 0.f });
+        menu->setID("frame-menu"_spr);
+        auto width = CCDirector::get()->getWinSize().width;
+
+        auto face = ui::roundFace("t_frame.png"_spr, 28.f, ui::DARK, ccWHITE);
+        auto advance = ui::item(face, [] { toggleAdvance(); });
+        advance->setID("advance"_spr);
+        advance->setPosition({ width - 62.f, 48.f });
+        menu->addChild(advance);
+
+        auto step = ui::HoldButton::create(ui::roundFace("step.png"_spr, 28.f, ui::DARK, ccWHITE),
+            [](bool down) { holdStep(down); });
+        step->setPosition({ width - 26.f, 48.f });
+        menu->addChild(step);
+        m_uiLayer->addChild(menu, 100);
+
+        auto hud = ui::text("", .36f, ui::YELLOW);
+        hud->setID("status"_spr);
+        hud->setAnchorPoint({ 0.f, 0.f });
+        hud->setPosition({ 5.f, 5.f });
+        m_uiLayer->addChild(hud, 100);
+        refreshFrameButtons();
+    }
+
+#if GEODE_COMP_GD_VERSION >= 22090
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
+#else
+    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
+#endif
+        auto& s = state();
+        if (level) {
+            // a macro only fits the level it was made on
+            if (s.levelID != -1 && (s.levelID != level->m_levelID.value() || s.levelName != std::string(level->m_levelName))) {
+                for (int p = 0; p < 2; p++) { s.t[p] = {}; s.last[p] = {}; }
+                s.name.clear();
+            }
+            s.levelID = level->m_levelID.value();
+            s.levelName = level->m_levelName;
+        }
+#if GEODE_COMP_GD_VERSION >= 22090
+        if (!PlayLayer::init(level, dontCreateObjects)) return false;
+#else
+        if (!PlayLayer::init(level, useReplay, dontCreateObjects)) return false;
+#endif
+        s.twoPlayer = m_levelSettings && m_levelSettings->m_twoPlayerMode;
+        return true;
+    }
+
+    void destroyPlayer(PlayerObject* player, GameObject* object) {
+        auto& s = state();
+        // the icon nobody is driving cannot die
+        if (s.mode == Mode::Record && s.twoPlayer && m_gameState.m_isDualMode) {
+            int p = player == m_player2 ? 1 : 0;
+            if (!s.rec[p] && !s.play[p]) return;
+        }
+        if (s.noclip && !render::active() && object != m_anticheatSpike) return;
+        PlayLayer::destroyPlayer(player, object);
+    }
+
+    void resetLevel() {
+        auto& s = state();
+        s.inject = true;
+        PlayLayer::resetLevel();
+        s.inject = false;
+        bool fromCheckpoint = m_isPracticeMode && m_checkpointArray && m_checkpointArray->count() > 0;
+        if (fromCheckpoint) {
+            auto cp = static_cast<MozCheckpoint*>(m_checkpointArray->lastObject());
+            m_gameState.m_currentProgress = cp->m_fields->frame;
+        }
+        unsigned f = frameOf(this);
+        for (int p = 0; p < 2; p++) {
+            auto& t = s.t[p];
+            if (s.mode == Mode::Record && s.rec[ownerOf(p)]) {
+                if (fromCheckpoint) s.last[p] = {};
+                else if (reach(t) > reach(s.last[p])) s.last[p] = t;
+                // only the failed part after the respawn point is replaced
+                std::erase_if(t.in, [f](Input const& i) { return i.frame >= f; });
+                if (t.pos.size() > f) t.pos.resize(f);
+                std::map<int, bool> held;
+                for (auto& i : t.in) held[i.button] = i.down;
+                auto player = p == 1 ? m_player2 : m_player1;
+                for (auto [button, down] : held) if (down) {
+                    t.in.push_back({ f, button, false });
+                    if (player) player->releaseButton(static_cast<PlayerButton>(button));
+                }
+            }
+            t.next = std::lower_bound(t.in.begin(), t.in.end(), f,
+                [](Input const& i, unsigned v) { return i.frame < v; }) - t.in.begin();
+        }
+    }
+
+    void levelComplete() {
+        auto& s = state();
+        if (s.mode == Mode::Record) {
+            saveMacro(s.rec[0] || s.play[0], s.rec[1] || s.play[1]);
+            stopBot(true);
+        }
+        PlayLayer::levelComplete();
+    }
+
+    void onQuit() {
+        auto& s = state();
+        render::cancel();
+        stopBot(true);
+        s.advance = s.stepOnce = s.stepHeld = false;
+        PlayLayer::onQuit();
+    }
+};

@@ -1,3 +1,18 @@
+# Next
+**New stuff**
+- Menu rebuilt from zero: black and banana yellow, round buttons, a sharper font and a new icon.
+- LAYER 1 and LAYER 2 buttons. Pick one or both, then record, play, save, load or combine.
+- The other layer can be played back for you while you record.
+- Files tab: load, rename and delete your .gdr macros.
+- Frame advance: hold Step to keep going, and choose how fast.
+- Render a macro to mp4 with the level music and no UI (PC). FFmpeg downloads from inside the menu.
+- Keys tab to rebind everything.
+- The mod can update itself from GitHub releases.
+
+**Heads up**
+- Render records the level song, not sound effects or song triggers.
+- Removed the empty Prediction and Edit tabs.
+
 # v2.0.0-alpha.1
 **New stuff**
 - Rebuilt the whole mod from zero, with a new banana icon and a new button in the main and pause menus.
