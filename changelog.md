@@ -1,3 +1,6 @@
+# v2.0.0-alpha.3
+- Small fixes under the hood.
+
 # v2.0.0-alpha.2
 **New stuff**
 - Menu rebuilt from zero: black and banana yellow, round buttons, a sharper font and a new icon.
