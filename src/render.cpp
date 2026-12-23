@@ -250,29 +250,47 @@ namespace moz::render {
         // 0 auto, 1 NVENC, 2 AMF, 3 x264, 4 Intel QSV
         static wchar_t const* codecs[] = { nullptr, L"h264_nvenc -preset p1", L"h264_amf -quality speed",
             L"libx264 -preset ultrafast", L"h264_qsv -preset veryfast" };
-        // try the real picture size, so a GPU that cannot do it is skipped quietly
+        // Test with the real size, FPS and bitrate: GPU encoders accept a 4K picture
+        // and still refuse 4K at 240 FPS.
+        int bitrate = saved("render-bitrate", 25);
         auto works = [&](int c) {
             Process test;
             auto check = quote(ffmpeg) + L" -y -loglevel error -f lavfi -i color=s=" + std::to_wstring(j->width) + L"x"
-                + std::to_wstring(j->height) + L":d=0.1 -pix_fmt yuv420p -c:v " + codecs[c] + L" -f null -";
+                + std::to_wstring(j->height) + L":r=" + std::to_wstring(j->fps) + L":d=0.1 -pix_fmt yuv420p -c:v " + codecs[c]
+                + L" -b:v " + std::to_wstring(bitrate) + L"M -f null -";
             return test.start(check, outputDir() / "encoder-test.log", false) && test.finish() == 0;
         };
         int wanted = std::clamp(saved("render-codec", 0), 0, 4);
-        int codec = 3;
-        if (wanted == 0) {
-            for (int c : { 1, 2, 4 }) if (works(c)) { codec = c; break; }
-        } else if (wanted != 3) {
-            if (works(wanted)) codec = wanted;
-            else notify("This GPU encoder does not work here, using x264 (CPU)");
+        auto pick = [&]() -> int {
+            if (wanted == 0) { for (int c : { 1, 2, 4 }) if (works(c)) return c; }
+            else if (works(wanted)) return wanted;
+            return works(3) ? 3 : 0;
+        };
+        int codec = pick();
+        // nothing can do it: go down in FPS, then in size
+        while (!codec && (j->fps > 60 || j->height > 1080)) {
+            if (j->fps > 60) j->fps /= 2;
+            else {
+                int height = j->height > 1440 ? 1440 : 1080;
+                j->width = static_cast<int>(std::lround(height * frame.width / frame.height)) & ~1;
+                j->height = height;
+            }
+            codec = pick();
         }
+        if (!codec) {
+            stopBot(true);
+            return notify("No encoder works, see renders/encoder-test.log");
+        }
+        if (wanted && codec != wanted) notify("This encoder cannot do these settings, using another one");
+        if (j->fps != saved("render-fps", 60) || (choice && j->height != heights[choice]))
+            notify(fmt::format("Settings too high for this PC, rendering {}p {} FPS", j->height, j->fps));
         std::error_code cleanup;
-        std::filesystem::remove(outputDir() / "encoder-test.log", cleanup);
         std::filesystem::remove(outputDir() / "encoder.log", cleanup);
         std::wstring cmd = quote(ffmpeg) + L" -y -loglevel error -f rawvideo -pix_fmt rgba -s "
             + std::to_wstring(j->width) + L"x" + std::to_wstring(j->height)
             + L" -r " + std::to_wstring(j->fps) + L" -i - -an -vf vflip -pix_fmt yuv420p -c:v "
             + codecs[codec]
-            + L" -b:v " + std::to_wstring(saved("render-bitrate", 25)) + L"M " + quote(j->video);
+            + L" -b:v " + std::to_wstring(bitrate) + L"M " + quote(j->video);
         if (!makeTarget(*j) || !j->ffmpeg.start(cmd, outputDir() / "ffmpeg.log", true)) {
             freeTarget(*j);
             stopBot(true);

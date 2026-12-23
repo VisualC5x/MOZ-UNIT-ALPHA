@@ -1,9 +1,16 @@
+#include <Geode/Geode.hpp>
+#ifdef GEODE_IS_MOBILE
+#define GEODE_MOBILE_DEFAULT true
+#else
+#define GEODE_MOBILE_DEFAULT false
+#endif
 #include "core.hpp"
 #include "ui.hpp"
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/CCScheduler.hpp>
 #include <Geode/modify/CheckpointObject.hpp>
+#include <Geode/modify/PlayerObject.hpp>
 #include "practice.hpp"
 
 using namespace moz;
@@ -14,30 +21,35 @@ namespace {
 
     bool hidden[2] = {};  // icons we hid ourselves
 
-    // what the recording currently holds, per player and button
-    bool held[2][4] = {};
-    long long pressed[2][4] = {};
-
-    void forgetHeld() {
-        for (int p = 0; p < 2; p++) for (int b = 0; b < 4; b++) { held[p][b] = false; pressed[p][b] = -1000; }
+    // Everything that reaches the game is saved, exactly as it came. Filtering here
+    // swallowed the fast release + press of Scarlet Utils and hold glitches.
+    void record(Track& t, int button, bool down, unsigned frame) {
+        t.in.push_back({ frame, button, down });
     }
 
-    // false: a repeated or too fast press that must reach neither macro nor game
-    bool record(Track& t, int p, int button, bool down, unsigned frame) {
-        int b = button & 3;
-        if (down) {
-            if (held[p][b]) return false;
-            int cps = Mod::get()->getSavedValue<int>("max-cps", 60);
-            if (cps > 0 && frame >= pressed[p][b] && frame - pressed[p][b] < 240 / cps) return false;
-            held[p][b] = true;
-            pressed[p][b] = frame;
-        } else {
-            // a release with no press is passed to the game but not saved
-            if (!held[p][b]) return true;
-            held[p][b] = false;
+    // above zero while the game itself may flip gravity (spider, dual, respawn)
+    int allowFlip = 0;
+
+    // drop everything from frame f on
+    void trim(Track& t, unsigned f) {
+        std::erase_if(t.in, [f](Input const& i) { return i.frame >= f; });
+        if (t.pos.size() > f) t.pos.resize(f);
+    }
+
+    // After a cut the macro may end while holding: close that hold, then press
+    // again if the real button is still down.
+    void syncHeld(GJBaseGameLayer* l, Track& t, int p, unsigned f) {
+        std::map<int, bool> held;
+        for (auto& i : t.in) held[i.button] = i.down;
+        auto player = p == 1 ? l->m_player2 : l->m_player1;
+        for (auto [button, down] : held) if (down) {
+            t.in.push_back({ f, button, false });
+            if (player) player->releaseButton(static_cast<PlayerButton>(button));
         }
-        t.in.push_back({ frame, button, down });
-        return true;
+        auto ui = l->m_uiLayer;
+        bool holding[2] = { ui->m_p1Jumping || ui->m_p1TouchId != -1, ui->m_p2Jumping || ui->m_p2TouchId != -1 };
+        if (GameManager::sharedState()->getGameVariable("0010")) std::swap(holding[0], holding[1]);
+        if (holding[p]) l->handleButton(true, static_cast<int>(PlayerButton::Jump), p == 0);
     }
 
     void hidePlayer(PlayerObject* p, int i) {
@@ -57,6 +69,9 @@ namespace {
     int soloLayer() {
         auto& s = state();
         if (s.mode != Mode::Record || !s.twoPlayer || s.rec[0] == s.rec[1]) return -1;
+        // Scarlet presses for each icon by itself; moving its presses to the other
+        // icon made it press again every tick (the 170+ CPS spam)
+        if (Loader::get()->isModLoaded("scarlet.utils")) return -1;
         return s.rec[0] ? 0 : 1;
     }
 
@@ -97,21 +112,39 @@ namespace moz {
         s.rec[0] = two ? s.simple || s.layer[0] : true;
         s.rec[1] = two && (s.simple || s.layer[1]);
         if (!two && s.layer[1] && !s.layer[0]) notify("Not a 2 player level, recording Player 1");
+        unsigned f = frameOf(pl);
+        bool editing = false;
         for (int p = 0; p < 2; p++) {
             // the other player is never replayed while recording
             s.play[p] = false;
-            if (s.rec[p]) { s.last[p] = best(p); s.t[p] = {}; }
-            else { s.t[p] = best(p); s.last[p] = {}; }
+            Track now = best(p);
+            s.last[p] = {};
+            s.backup[p] = {};
+            if (!s.rec[p]) { s.t[p] = std::move(now); continue; }
+            // Edit: keep what comes before this moment, but only if the icon really is
+            // where the macro has it (stopped or switched over during playback)
+            auto icon = p == 1 ? pl->m_player2 : pl->m_player1;
+            bool here = icon && f > 0 && f < now.pos.size() && now.pos[f].set
+                && std::abs(icon->getPositionX() - now.pos[f].x) < 6.f
+                && std::abs(icon->getPositionY() - now.pos[f].y) < 6.f;
+            s.backup[p] = now;
+            s.t[p] = {};
+            if (here) {
+                s.t[p] = std::move(now);
+                trim(s.t[p], f);
+                editing = true;
+            }
         }
         // position fixes of the second icon belong to layer 1 here
-        if (!two) { s.t[1] = {}; s.last[1] = {}; }
-        unsigned f = frameOf(pl);
+        if (!two) { s.t[1] = {}; s.last[1] = {}; s.backup[1] = {}; }
+        s.macroLock = Mod::get()->getSavedValue<bool>("grav-lock", false);
+        s.mode = Mode::Record;
+        if (editing) for (int p = 0; p < 2; p++) if (s.rec[p]) syncHeld(pl, s.t[p], p, f);
         for (auto& t : s.t) t.next = std::lower_bound(t.in.begin(), t.in.end(), f,
             [](Input const& i, unsigned v) { return i.frame < v; }) - t.in.begin();
-        forgetHeld();
-        s.mode = Mode::Record;
         setHud(pl);
-        notify(!two ? "Recording Player 1" : s.rec[0] && s.rec[1] ? "Recording Player 1 + 2" : s.rec[1] ? "Recording Player 2" : "Recording Player 1");
+        std::string who = !two ? "Player 1" : s.rec[0] && s.rec[1] ? "Player 1 + 2" : s.rec[1] ? "Player 2" : "Player 1";
+        notify(editing ? fmt::format("Editing {} from frame {}", who, f) : "Recording " + who);
         return true;
     }
 
@@ -144,7 +177,12 @@ namespace moz {
     void stopBot(bool quiet) {
         auto& s = state();
         if (s.mode == Mode::Record)
-            for (int p = 0; p < 2; p++) if (s.rec[ownerOf(p)]) { s.t[p] = best(p); s.last[p] = {}; }
+            for (int p = 0; p < 2; p++) if (s.rec[ownerOf(p)]) {
+                s.t[p] = best(p);
+                s.last[p] = {};
+                // nothing was recorded at all: keep the macro that was there
+                if (s.t[p].in.empty() && s.backup[p].pos.size() > s.t[p].pos.size()) s.t[p] = s.backup[p];
+            }
         bool was = s.mode != Mode::Idle, playing = s.mode == Mode::Play;
         s.mode = Mode::Idle;
         s.rec[0] = s.rec[1] = s.play[0] = s.play[1] = false;
@@ -175,15 +213,95 @@ namespace moz {
         s.stepHeld = down && s.advance;
     }
 
+    static std::string speedKey(int slot, char const* what) { return fmt::format("speed{}-{}", slot + 1, what); }
+    static bool speedFlag(int slot, char const* what) {
+        return Mod::get()->getSavedValue<bool>(speedKey(slot, what), false);
+    }
+    int speedPercent(int slot) {
+        return std::clamp(Mod::get()->getSavedValue<int>(speedKey(slot, "percent"), slot ? 200 : 50), 5, 1000);
+    }
+    bool speedActive(int slot) {
+        if (!speedFlag(slot, "on")) return false;
+        if (!speedFlag(slot, "hold")) return true;
+        // "hold = off": running normally, holding pauses it
+        return state().speedHeld[slot] != speedFlag(slot, "release");
+    }
+    float hackSpeed() {
+        // slot 2 wins while both are active
+        for (int slot = 1; slot >= 0; slot--)
+            if (speedActive(slot)) return speedPercent(slot) / 100.f;
+        return 0.f;
+    }
+    void speedInput(int slot, bool down) {
+        if (!down && !state().speedHeld[slot]) return;
+        state().speedHeld[slot] = down;
+        if (down && !speedFlag(slot, "hold"))
+            Mod::get()->setSavedValue<bool>(speedKey(slot, "on"), !speedFlag(slot, "on"));
+        refreshFrameButtons();
+    }
+
     void refreshFrameButtons() {
         auto pl = PlayLayer::get();
         if (!pl) return;
         auto menu = pl->m_uiLayer->getChildByID("frame-menu"_spr);
         if (!menu) return;
-        menu->setVisible(Mod::get()->getSettingValue<bool>("frame-buttons"));
+        bool frames = Mod::get()->getSettingValue<bool>("frame-buttons");
+        for (auto child : CCArrayExt<CCNode*>(menu->getChildren())) child->setVisible(frames);
         if (auto fa = menu->getChildByID("advance"_spr))
             if (auto back = static_cast<CCSprite*>(fa->getChildByIDRecursive("back"_spr)))
                 back->setColor(state().advance ? ui::YELLOW : ui::DARK);
+        for (int i = 0; i < 2; i++) {
+            auto button = menu->getChildByID(fmt::format("{}/speed{}", Mod::get()->getID(), i + 1));
+            if (!button) continue;
+            button->setVisible(Mod::get()->getSavedValue<bool>("speed-buttons", GEODE_MOBILE_DEFAULT));
+            if (auto back = static_cast<CCSprite*>(button->getChildByIDRecursive("back"_spr)))
+                back->setColor(speedActive(i) ? ui::YELLOW : ui::DARK);
+        }
+    }
+}
+
+// music and effects follow the game speed
+static void setAudioSpeed(float speed) {
+    static float current = 1.f;
+    if (speed == current) return;
+    auto engine = FMODAudioEngine::sharedEngine();
+    FMOD::ChannelGroup* master = nullptr;
+    if (!engine || !engine->m_system || engine->m_system->getMasterChannelGroup(&master) != FMOD_OK || !master) return;
+    master->setPitch(speed);
+    current = speed;
+}
+
+// Gravity lock: portals, pads and orbs only turn the icon, the physics stay normal.
+class $modify(MozPlayer, PlayerObject) {
+    struct Fields { bool turned = false, drawn = false; };
+
+    void flipGravity(bool flip, bool noEffects) {
+        auto pl = PlayLayer::get();
+        PlayerObject* self = this;
+        if (!allowFlip && pl && (self == pl->m_player1 || self == pl->m_player2) && gravityLocked()) {
+            m_fields->turned = flip;
+            return;
+        }
+        PlayerObject::flipGravity(flip, noEffects);
+    }
+
+    // spiders teleport by flipping, they keep working as usual
+    void spiderTestJump(bool dynamic) {
+        allowFlip++;
+        PlayerObject::spiderTestJump(dynamic);
+        allowFlip--;
+    }
+};
+
+namespace {
+    void showTurned(PlayerObject* p) {
+        if (!p || !p->m_mainLayer) return;
+        auto f = static_cast<MozPlayer*>(p)->m_fields.self();
+        if (!gravityLocked()) f->turned = false;
+        if (!f->turned && !f->drawn) return;
+        float y = std::abs(p->m_mainLayer->getScaleY());
+        p->m_mainLayer->setScaleY(f->turned ? -y : y);
+        f->drawn = f->turned;
     }
 }
 
@@ -192,7 +310,9 @@ class $modify(MozGame, GJBaseGameLayer) {
     // for. Its own timer rounds and carries leftovers, which makes steps uneven.
     double getModifiedDelta(float dt) {
         double normal = GJBaseGameLayer::getModifiedDelta(dt);
-        if (!state().exactTicks) return normal;
+        // Eclipse can change the tick rate (TPS bypass), so its timing is left alone
+        static bool const eclipse = Loader::get()->isModLoaded("eclipse.eclipse-menu");
+        if (eclipse || !state().exactTicks) return normal;
         double tick = std::min(1.0, static_cast<double>(m_gameState.m_timeWarp)) / 240.0;
         if (!(tick > 0.0)) return normal;
         m_extraDelta = 0.0;
@@ -209,9 +329,8 @@ class $modify(MozGame, GJBaseGameLayer) {
                 p = solo;
                 isPlayer1 = !m_gameState.m_isDualMode || solo == 0;
             }
-            if (idle(this, p)) return;
             if (s.play[p] && !s.inject) return;
-            if (s.mode == Mode::Record && s.rec[p] && !record(s.t[p], p, button, down, frameOf(this))) return;
+            if (s.mode == Mode::Record && s.rec[p]) record(s.t[p], button, down, frameOf(this));
         }
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
     }
@@ -223,11 +342,42 @@ class $modify(MozGame, GJBaseGameLayer) {
         return GJBaseGameLayer::canBeActivatedByPlayer(player, object);
     }
 
+    // Scarlet Utils queues its own clicks. While a macro plays they are removed
+    // here, before they can disturb the replay or show up as CPS.
+    void processQueuedButtons(float dt, bool clearInputQueue) {
+        auto& s = state();
+        auto pl = PlayLayer::get();
+        if (pl && static_cast<GJBaseGameLayer*>(pl) == this && s.mode == Mode::Play && !m_queuedButtons.empty()) {
+            bool flip = GameManager::sharedState()->getGameVariable("0010");
+            std::vector<PlayerButtonCommand> keep;
+            for (auto const& c : m_queuedButtons) {
+                int p = m_levelSettings->m_twoPlayerMode && (c.m_isPlayer2 != flip) ? 1 : 0;
+                if (!s.play[p]) keep.push_back(c);
+            }
+            m_queuedButtons.clear();
+            for (auto const& c : keep) m_queuedButtons.push_back(c);
+        }
+        GJBaseGameLayer::processQueuedButtons(dt, clearInputQueue);
+    }
+
+    // dual portals must still set the second icon's gravity
+    void toggleDualMode(GameObject* object, bool dual, PlayerObject* player, bool noEffects) {
+        allowFlip++;
+        GJBaseGameLayer::toggleDualMode(object, dual, player, noEffects);
+        allowFlip--;
+    }
+
     void processCommands(float dt, bool isHalfTick, bool isLastTick) {
         auto& s = state();
         auto pl = PlayLayer::get();
-        if (!pl || static_cast<GJBaseGameLayer*>(pl) != this || s.mode == Mode::Idle)
+        if (!pl || static_cast<GJBaseGameLayer*>(pl) != this)
             return GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
+        if (s.mode == Mode::Idle) {
+            GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
+            showTurned(m_player1);
+            showTurned(m_player2);
+            return;
+        }
         unsigned f = frameOf(this);
         for (int p = 0; p < 2; p++) {
             auto& t = s.t[p];
@@ -262,18 +412,26 @@ class $modify(MozGame, GJBaseGameLayer) {
                 hidePlayer(obj, i);
             }
         }
+        showTurned(m_player1);
+        showTurned(m_player2);
     }
 };
 
 class $modify(MozCheckpoint, CheckpointObject) {
-    struct Fields { Snapshot p1, p2; bool saved = false; unsigned frame = 0; };
+    struct Fields { Snapshot p1, p2; bool saved = false, turned1 = false, turned2 = false; unsigned frame = 0; };
 };
 
 class $modify(MozScheduler, CCScheduler) {
     void update(float dt) {
         auto& s = state();
         auto pl = PlayLayer::get();
-        if (!pl || pl->m_isPaused) return CCScheduler::update(dt);
+        if (!pl || pl->m_isPaused) {
+            // a key released outside the game must not stay stuck
+            s.speedHeld[0] = s.speedHeld[1] = false;
+            setAudioSpeed(1.f);
+            return CCScheduler::update(dt);
+        }
+        if (render::active()) setAudioSpeed(1.f);
         if (render::active())
             return render::tick(dt, [this](float step) {
                 state().exactTicks = true;
@@ -281,12 +439,17 @@ class $modify(MozScheduler, CCScheduler) {
                 state().exactTicks = false;
             });
         if (!s.advance) {
-            // the speed setting is for recording; a macro always plays at normal speed
-            CCScheduler::update(dt * (s.mode == Mode::Play ? 1.f : s.speed));
+            // Speed hack first. It only changes how many ticks run per screen frame,
+            // so macro frames stay the same. Without it the recording speed applies.
+            float speed = hackSpeed();
+            if (speed <= 0.f) speed = s.mode == Mode::Play ? 1.f : s.speed;
+            setAudioSpeed(speed);
+            CCScheduler::update(dt * speed);
             // once per screen frame: doing this every physics step slowed the game down
             if (s.mode != Mode::Idle) if (auto now = PlayLayer::get()) setHud(now);
             return;
         }
+        setAudioSpeed(1.f);
         int steps = 0;
         if (s.stepOnce) {
             s.stepOnce = false;
@@ -315,6 +478,8 @@ class $modify(MozPlay, PlayLayer) {
                 f->p1.save(m_player1);
                 f->p2.save(m_player2);
                 f->saved = true;
+                f->turned1 = static_cast<MozPlayer*>(m_player1)->m_fields->turned;
+                f->turned2 = static_cast<MozPlayer*>(m_player2)->m_fields->turned;
             }
         }
         PlayLayer::storeCheckpoint(cp);
@@ -327,6 +492,8 @@ class $modify(MozPlay, PlayLayer) {
         if (!f->saved) return;
         f->p1.apply(m_player1);
         f->p2.apply(m_player2);
+        static_cast<MozPlayer*>(m_player1)->m_fields->turned = f->turned1;
+        static_cast<MozPlayer*>(m_player2)->m_fields->turned = f->turned2;
     }
 
     void setupHasCompleted() {
@@ -346,6 +513,16 @@ class $modify(MozPlay, PlayLayer) {
             [](bool down) { holdStep(down); });
         step->setPosition({ width - 26.f, 48.f });
         menu->addChild(step);
+        for (int i = 0; i < 2; i++) {
+            auto face = ui::roundFace("step.png"_spr, 28.f, ui::DARK, ccWHITE);
+            auto name = ui::text(i ? "S2" : "S1", .3f, ccWHITE);
+            name->setPosition({ 14.f, 32.f });
+            face->addChild(name);
+            auto button = ui::HoldButton::create(face, [i](bool down) { speedInput(i, down); });
+            button->setID(fmt::format("{}/speed{}", Mod::get()->getID(), i + 1));
+            button->setPosition({ width - 62.f + 36.f * i, 86.f });
+            menu->addChild(button);
+        }
         m_uiLayer->addChild(menu, 100);
 
         auto hud = ui::text("", .36f, ui::YELLOW);
@@ -368,6 +545,8 @@ class $modify(MozPlay, PlayLayer) {
             if (s.levelID != -1 && (s.levelID != level->m_levelID.value() || s.levelName != std::string(level->m_levelName))) {
                 for (int p = 0; p < 2; p++) { s.t[p] = {}; s.last[p] = {}; }
                 s.name.clear();
+                s.loadedName.clear();
+                s.fullName.clear();
                 s.full = false;
                 s.status.clear();
             }
@@ -393,8 +572,12 @@ class $modify(MozPlay, PlayLayer) {
 
     void resetLevel() {
         auto& s = state();
+        for (auto p : { m_player1, m_player2 })
+            if (p) static_cast<MozPlayer*>(p)->m_fields->turned = false;
         s.inject = true;
+        allowFlip++;
         PlayLayer::resetLevel();
+        allowFlip--;
         s.inject = false;
         bool fromCheckpoint = m_isPracticeMode && m_checkpointArray && m_checkpointArray->count() > 0;
         if (fromCheckpoint) {
@@ -402,22 +585,14 @@ class $modify(MozPlay, PlayLayer) {
             m_gameState.m_currentProgress = cp->m_fields->frame;
         }
         unsigned f = frameOf(this);
-        forgetHeld();
         for (int p = 0; p < 2; p++) {
             auto& t = s.t[p];
             if (s.mode == Mode::Record && s.rec[ownerOf(p)]) {
                 if (fromCheckpoint) s.last[p] = {};
                 else if (reach(t) > reach(s.last[p])) s.last[p] = t;
                 // only the failed part after the respawn point is replaced
-                std::erase_if(t.in, [f](Input const& i) { return i.frame >= f; });
-                if (t.pos.size() > f) t.pos.resize(f);
-                std::map<int, bool> held;
-                for (auto& i : t.in) held[i.button] = i.down;
-                auto player = p == 1 ? m_player2 : m_player1;
-                for (auto [button, down] : held) if (down) {
-                    t.in.push_back({ f, button, false });
-                    if (player) player->releaseButton(static_cast<PlayerButton>(button));
-                }
+                trim(t, f);
+                if (s.rec[p]) syncHeld(this, t, p, f);
             }
             t.next = std::lower_bound(t.in.begin(), t.in.end(), f,
                 [](Input const& i, unsigned v) { return i.frame < v; }) - t.in.begin();
@@ -427,6 +602,8 @@ class $modify(MozPlay, PlayLayer) {
     void levelComplete() {
         auto& s = state();
         if (s.mode == Mode::Record) {
+            // the take that finished the level wins over a longer failed one
+            s.last[0] = s.last[1] = {};
             saveMacro(s.rec[0] || s.play[0], s.rec[1] || s.play[1]);
             stopBot(true);
         }

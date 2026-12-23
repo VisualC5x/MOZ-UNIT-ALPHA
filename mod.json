@@ -6,7 +6,7 @@
   },
   "id": "lntb017.mozunit",
   "name": "MOZ Unit Alpha",
-  "version": "v2.0.0-alpha.10",
+  "version": "v2.0.0-alpha.1",
   "developer": "lntb017",
   "description": "Banana replay bot: 2 players, .gdr macros, frame advance, rendering and Christmas mode",
   "repository": "https://github.com/VisualC5x/MOZ-UNIT-ALPHA",
@@ -60,6 +60,16 @@
       "type": "keybind",
       "name": "Step one frame",
       "default": "C"
+    },
+    "speed-1": {
+      "type": "keybind",
+      "name": "Speed slot 1",
+      "default": "F9"
+    },
+    "speed-2": {
+      "type": "keybind",
+      "name": "Speed slot 2",
+      "default": "F10"
     },
     "frame-buttons": {
       "type": "bool",

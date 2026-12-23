@@ -21,6 +21,10 @@ namespace moz {
         std::string levelName;
         std::string name;                 // macro name typed by the user
         bool noclip = false;
+        bool macroLock = false;           // gravity lock the loaded macro was made with
+        std::string loadedName;           // file the macro came from, Save overwrites it
+        std::string fullName;             // combined macro that was uncombined
+        Track backup[2];                  // macro as it was before this take
         bool simple = false;              // plain bot: no player picking
         bool combineOk = false;
         bool full = false;                // a combined macro is loaded, players are locked together
@@ -29,6 +33,7 @@ namespace moz {
         bool advance = false, stepOnce = false, stepHeld = false;
         float heldFor = 0, stepBank = 0;
         bool capturingKey = false;
+        bool speedHeld[2] = {};           // speed hack key or button is down
         bool exactTicks = false;          // frame step or render: no time carried over
     };
     State& state();
@@ -38,6 +43,7 @@ namespace moz {
     Track const& best(int layer);       // longest attempt, survives a restart from 0
 
     void notify(std::string const& text);
+    bool gravityLocked();
 
     // macro files (.gdr, json flavour)
     // kind: 0 player 1, 1 player 2, 2 full, 3 simple
@@ -52,6 +58,9 @@ namespace moz {
     std::vector<MacroInfo> listMacros();
     bool saveMacro(bool l1, bool l2, bool quiet = false);
     bool loadMacro(std::filesystem::path const& path, bool l1, bool l2);
+    // the same work on a second thread, so big macros never freeze the game
+    void listMacrosAsync(std::function<void(std::vector<MacroInfo>)> done);
+    void loadMacroAsync(std::filesystem::path const& path, bool l1, bool l2, std::function<void(bool)> done);
     bool renameMacro(std::filesystem::path const& path, std::string const& to);
 
     // session control
@@ -67,6 +76,12 @@ namespace moz {
     void setStepRate(int v);
 
     void openMenu();
+
+    // speed hack, two slots. percent: 100 is normal speed
+    bool speedActive(int slot);
+    int speedPercent(int slot);
+    float hackSpeed();                 // 0 while no slot is active
+    void speedInput(int slot, bool down);
 
     namespace render {
         bool active();

@@ -1,6 +1,8 @@
 #include "core.hpp"
 #include "slc.hpp"
 #include <fstream>
+#include <mutex>
+#include <thread>
 
 namespace moz {
     State& state() {
@@ -20,6 +22,12 @@ namespace moz {
     }
 
     void notify(std::string const& text) { Notification::create(text)->show(); }
+
+    bool gravityLocked() {
+        auto& s = state();
+        if (s.mode == Mode::Play) return s.macroLock;
+        return Mod::get()->getSavedValue<bool>("grav-lock", false);
+    }
 
     std::filesystem::path macroDir() {
         auto dir = paths::saveDir() / "macros";
@@ -51,7 +59,7 @@ namespace moz {
         return macroName(!s.twoPlayer || s.simple ? 3 : s.full || (s.layer[0] && s.layer[1]) ? 2 : s.layer[1] ? 1 : 0);
     }
 
-    struct Parsed { Track t[2]; bool twoPlayer = true; bool simple = false; };
+    struct Parsed { Track t[2]; bool twoPlayer = true; bool simple = false; bool lock = false; };
 
     // Silicate macros carry inputs only, so they always play as a plain bot
     static std::optional<Parsed> parseSilicate(std::filesystem::path const& path) {
@@ -76,6 +84,7 @@ namespace moz {
         Parsed out;
         out.twoPlayer = root["moz2p"].asBool().unwrapOr(true);
         out.simple = root["mozSimple"].asBool().unwrapOr(false);
+        out.lock = root["mozGravLock"].asBool().unwrapOr(false);
         // other bots may save at another TPS; the game here counts 240 per second
         double rate = root["framerate"].asDouble().unwrapOr(240.0);
         double scale = rate > 0 ? 240.0 / rate : 1.0;
@@ -99,27 +108,62 @@ namespace moz {
         return out;
     }
 
-    std::vector<MacroInfo> listMacros() {
+    // parsed details are kept per file, so only new or changed files are read again
+    static std::vector<MacroInfo> scan(std::vector<std::filesystem::path> const& dirs) {
+        struct Cached { std::filesystem::file_time_type time; std::uintmax_t size; MacroInfo info; };
+        static std::map<std::filesystem::path, Cached> cache;
+        static std::mutex lock;
+        std::lock_guard<std::mutex> guard(lock);
         std::vector<MacroInfo> out;
-        // the save dir itself holds macros made by older versions
-        for (auto const& dir : { macroDir(), paths::saveDir() }) {
+        for (auto const& dir : dirs) {
             std::error_code ec;
-            for (auto const& e : std::filesystem::directory_iterator(dir, ec)) {
-                if (e.path().extension() != ".gdr" && e.path().extension() != ".slc") continue;
-                MacroInfo info { e.path(), paths::text(e.path().stem()) };
-                if (auto p = parse(e.path())) {
+            for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+                auto const path = it->path();
+                if (path.extension() != ".gdr" && path.extension() != ".slc") continue;
+                std::error_code bad;
+                auto time = std::filesystem::last_write_time(path, bad);
+                auto size = std::filesystem::file_size(path, bad);
+                auto found = cache.find(path);
+                if (found != cache.end() && found->second.time == time && found->second.size == size) {
+                    out.push_back(found->second.info);
+                    continue;
+                }
+                MacroInfo info { path, paths::text(path.stem()) };
+                if (auto p = parse(path)) {
                     for (int i = 0; i < 2; i++) {
                         info.inputs[i] = p->t[i].in.size();
                         if (!p->t[i].in.empty()) info.frames = std::max(info.frames, p->t[i].in.back().frame);
                     }
                     info.kind = !p->twoPlayer || p->simple ? 3 : info.inputs[0] && info.inputs[1] ? 2 : info.inputs[1] ? 1 : 0;
                 }
-                info.time = std::filesystem::last_write_time(e.path(), ec);
+                info.time = time;
+                cache[path] = { time, size, info };
                 out.push_back(std::move(info));
             }
         }
         std::sort(out.begin(), out.end(), [](auto const& a, auto const& b) { return a.name < b.name; });
         return out;
+    }
+
+    // the save dir itself holds macros made by older versions
+    std::vector<MacroInfo> listMacros() { return scan({ macroDir(), paths::saveDir() }); }
+
+    // Callbacks stay on the main thread; the worker only carries their number.
+    static int s_ticket = 0;
+    static std::map<int, std::function<void(std::vector<MacroInfo>)>> s_lists;
+    static std::map<int, std::function<void(std::shared_ptr<std::optional<Parsed>>)>> s_loads;
+
+    void listMacrosAsync(std::function<void(std::vector<MacroInfo>)> done) {
+        int id = ++s_ticket;
+        s_lists[id] = std::move(done);
+        std::vector<std::filesystem::path> dirs { macroDir(), paths::saveDir() };
+        std::thread([id, dirs] {
+            auto result = std::make_shared<std::vector<MacroInfo>>(scan(dirs));
+            queueInMainThread([id, result] {
+                auto node = s_lists.extract(id);
+                if (node) node.mapped()(std::move(*result));
+            });
+        }).detach();
     }
 
     bool saveMacro(bool l1, bool l2, bool quiet) {
@@ -148,16 +192,21 @@ namespace moz {
         auto root = matjson::makeObject({
             {"gameVersion", 2.2}, {"version", 1.0}, {"author", "MOZ Unit"}, {"framerate", 240.0},
             {"bot", matjson::makeObject({{"name", "MOZ Unit"}, {"version", "2.0.0"}})},
-            {"moz2p", s.twoPlayer}, {"mozSimple", s.simple}, {"inputs", inputs}, {"mozFixes", fixes}
+            {"moz2p", s.twoPlayer}, {"mozSimple", s.simple}, {"mozGravLock", s.macroLock}, {"inputs", inputs}, {"mozFixes", fixes}
         });
         auto name = macroName(!s.twoPlayer || s.simple ? 3 : want[0] && want[1] ? 2 : want[1] ? 1 : 0);
-        auto res = utils::file::writeString(paths::native(macroDir() / (name + ".gdr")), root.dump(matjson::NO_INDENTATION));
+        auto target = macroDir() / (name + ".gdr");
+        // an edited macro replaces its file; the previous one is kept as .bak
+        std::error_code ec;
+        if (std::filesystem::exists(target, ec))
+            std::filesystem::copy_file(target, macroDir() / (name + ".gdr.bak"),
+                std::filesystem::copy_options::overwrite_existing, ec);
+        auto res = utils::file::writeString(paths::native(target), root.dump(matjson::NO_INDENTATION));
         notify(res ? "Saved " + name : std::string("Save failed"));
         return res.isOk();
     }
 
-    bool loadMacro(std::filesystem::path const& path, bool l1, bool l2) {
-        auto parsed = parse(path);
+    static bool applyParsed(std::optional<Parsed>& parsed, std::filesystem::path const& path, bool l1, bool l2) {
         if (!parsed) return false;
         auto& s = state();
         stopBot(true);
@@ -167,6 +216,7 @@ namespace moz {
         if (parsed->simple) want[0] = want[1] = true;
         s.simple = parsed->simple;
         if (parsed->simple) s.full = false;
+        s.macroLock = parsed->lock;
         for (int p = 0; p < 2; p++) if (want[p]) {
             s.t[p] = std::move(parsed->t[p]);
             s.last[p] = {};
@@ -176,7 +226,31 @@ namespace moz {
             s.twoPlayer = parsed->twoPlayer;
             s.levelID = -1;
         }
+        s.name = s.loadedName = paths::text(path.stem());
         return true;
+    }
+
+    bool loadMacro(std::filesystem::path const& path, bool l1, bool l2) {
+        std::error_code ec;
+        if (!std::filesystem::exists(path, ec)) return false;
+        auto parsed = parse(path);
+        return applyParsed(parsed, path, l1, l2);
+    }
+
+    void loadMacroAsync(std::filesystem::path const& path, bool l1, bool l2, std::function<void(bool)> done) {
+        int id = ++s_ticket;
+        s_loads[id] = [path, l1, l2, done = std::move(done)](std::shared_ptr<std::optional<Parsed>> parsed) {
+            done(applyParsed(*parsed, path, l1, l2));
+        };
+        std::thread([id, path] {
+            std::error_code ec;
+            auto parsed = std::make_shared<std::optional<Parsed>>(
+                std::filesystem::exists(path, ec) ? parse(path) : std::nullopt);
+            queueInMainThread([id, parsed] {
+                auto node = s_loads.extract(id);
+                if (node) node.mapped()(parsed);
+            });
+        }).detach();
     }
 
     bool renameMacro(std::filesystem::path const& path, std::string const& to) {
@@ -187,6 +261,7 @@ namespace moz {
         if (std::filesystem::exists(target, ec)) return false;
         std::filesystem::rename(path, target, ec);
         if (!ec && state().name == paths::text(path.stem())) state().name = name;
+        if (!ec && state().loadedName == paths::text(path.stem())) state().loadedName = name;
         return !ec;
     }
 }

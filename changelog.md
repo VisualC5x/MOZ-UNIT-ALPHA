@@ -1,5 +1,20 @@
-# v2.0.0-alpha.10
+# Next
 **New**
+- UNCOMBINE: split a combined macro and edit or re-record each player.
+- Editing: stop or press Record during playback to redo the macro from that moment; Save overwrites it (old file kept as .bak).
+- Gravity lock: portals, pads and orbs turn the icon but the controls stay in normal gravity.
+- Show players (2s) button marks Player 1 and 2.
+- The menu key also closes the menu, and the menu reopens where you left it.
+- Macros load in the background with a loading ring.
+
+**Bug fixes**
+- Late or missing hold glitches: recorded clicks are no longer filtered (Spam guard removed).
+- Scarlet Utils click spam while recording or playing.
+- An edited, shorter take was replaced by the old one when stopping.
+- Holding through a respawn is kept.
+- Rendering at very high settings falls back to what the PC can encode.
+- Speed tab label colour; speed keys no longer share F6 / F7.
+- Speed tab: two speed hack slots with keys, Toggle or Hold (hold turns it on or off), and on screen S1 / S2 buttons.
 - Matte menu switch (replaces Banana liquid glass).
 - Wider macro list tabs with a count for each kind.
 - Buttons update the menu without fading it again, and the list keeps its scroll position.

@@ -68,5 +68,8 @@ $execute {
         else stopBot();
     });
     on("frame-advance", [](bool down, bool repeat) { if (down && !repeat && PlayLayer::get()) toggleAdvance(); });
+    // no repeat: one press toggles once, a release always arrives
+    on("speed-1", [](bool down, bool repeat) { if (!repeat && (!down || PlayLayer::get())) speedInput(0, down); });
+    on("speed-2", [](bool down, bool repeat) { if (!repeat && (!down || PlayLayer::get())) speedInput(1, down); });
     on("step-frame", [](bool down, bool repeat) { if (!repeat) holdStep(down); });
 }
