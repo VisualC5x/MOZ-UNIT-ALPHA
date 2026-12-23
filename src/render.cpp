@@ -4,6 +4,10 @@
 #include <Geode/utils/web.hpp>
 #include <Geode/utils/async.hpp>
 #include <thread>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
 
 // Offline renderer: the game is advanced by exactly 1/fps per picture, the level
 // (without UI) is drawn into our own framebuffer and piped to FFmpeg. The level
@@ -20,7 +24,59 @@ namespace moz::render {
             std::vector<unsigned char> pixels;
             unsigned frames = 0, tail = 0, dead = 0;
             float musicVolume = 1.f, songOffset = 0.f;
+            std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
             std::vector<Ref<CCNode>> hidden;
+
+            // a second thread feeds FFmpeg, so the game never waits for the encoder
+            std::thread writer;
+            std::mutex lock;
+            std::condition_variable wake;
+            std::deque<std::vector<unsigned char>> queue, spare;
+            size_t limit = 4;
+            bool closing = false, broken = false;
+
+            void startWriter() {
+                writer = std::thread([this] {
+                    std::unique_lock<std::mutex> l(lock);
+                    while (true) {
+                        wake.wait(l, [this] { return closing || !queue.empty(); });
+                        if (queue.empty()) return;
+                        auto frame = std::move(queue.front());
+                        queue.pop_front();
+                        l.unlock();
+                        bool ok = ffmpeg.write(frame.data(), frame.size());
+                        l.lock();
+                        spare.push_back(std::move(frame));
+                        if (!ok) { broken = true; queue.clear(); }
+                        wake.notify_all();
+                        if (!ok) return;
+                    }
+                });
+            }
+            // hands the current picture over and takes back an empty buffer
+            bool push() {
+                std::unique_lock<std::mutex> l(lock);
+                wake.wait(l, [this] { return broken || queue.size() < limit; });
+                if (broken) return false;
+                size_t size = pixels.size();
+                queue.push_back(std::move(pixels));
+                if (spare.empty()) pixels = std::vector<unsigned char>(size);
+                else { pixels = std::move(spare.front()); spare.pop_front(); }
+                wake.notify_all();
+                return true;
+            }
+            void stopWriter(bool drop) {
+                {
+                    std::lock_guard<std::mutex> l(lock);
+                    closing = true;
+                    if (drop) queue.clear();
+                }
+                // unblocks a write that is waiting on the pipe
+                if (drop) ffmpeg.abort();
+                wake.notify_all();
+                if (writer.joinable()) writer.join();
+            }
+            ~Job() { stopWriter(true); }
         };
         std::unique_ptr<Job> job;
         async::TaskHolder<web::WebResponse> download;
@@ -93,7 +149,7 @@ namespace moz::render {
             glReadPixels(0, 0, j.width, j.height, GL_RGBA, GL_UNSIGNED_BYTE, j.pixels.data());
             glBindFramebuffer(GL_FRAMEBUFFER, oldFbo);
             glViewport(view[0], view[1], view[2], view[3]);
-            return j.ffmpeg.write(j.pixels.data(), j.pixels.size());
+            return j.push();
         }
 
         void progress(std::string const& text) {
@@ -186,11 +242,31 @@ namespace moz::render {
         }
         j->songOffset = pl->m_levelSettings->m_songOffset;
 
-        static wchar_t const* codecs[] = { L"libx264 -preset veryfast", L"h264_nvenc", L"h264_amf" };
+        // 0 auto, 1 NVENC, 2 AMF, 3 x264, 4 Intel QSV
+        static wchar_t const* codecs[] = { nullptr, L"h264_nvenc -preset p1", L"h264_amf -quality speed",
+            L"libx264 -preset ultrafast", L"h264_qsv -preset veryfast" };
+        // try the real picture size, so a GPU that cannot do it is skipped quietly
+        auto works = [&](int c) {
+            Process test;
+            auto check = quote(ffmpeg) + L" -y -loglevel error -f lavfi -i color=s=" + std::to_wstring(j->width) + L"x"
+                + std::to_wstring(j->height) + L":d=0.1 -pix_fmt yuv420p -c:v " + codecs[c] + L" -f null -";
+            return test.start(check, outputDir() / "encoder-test.log", false) && test.finish() == 0;
+        };
+        int wanted = std::clamp(saved("render-codec", 0), 0, 4);
+        int codec = 3;
+        if (wanted == 0) {
+            for (int c : { 1, 2, 4 }) if (works(c)) { codec = c; break; }
+        } else if (wanted != 3) {
+            if (works(wanted)) codec = wanted;
+            else notify("This GPU encoder does not work here, using x264 (CPU)");
+        }
+        std::error_code cleanup;
+        std::filesystem::remove(outputDir() / "encoder-test.log", cleanup);
+        std::filesystem::remove(outputDir() / "encoder.log", cleanup);
         std::wstring cmd = quote(ffmpeg) + L" -y -loglevel error -f rawvideo -pix_fmt rgba -s "
             + std::to_wstring(j->width) + L"x" + std::to_wstring(j->height)
             + L" -r " + std::to_wstring(j->fps) + L" -i - -an -vf vflip -pix_fmt yuv420p -c:v "
-            + codecs[std::clamp(saved("render-codec", 0), 0, 2)]
+            + codecs[codec]
             + L" -b:v " + std::to_wstring(saved("render-bitrate", 25)) + L"M " + quote(j->video);
         if (!makeTarget(*j) || !j->ffmpeg.start(cmd, outputDir() / "ffmpeg.log", true)) {
             freeTarget(*j);
@@ -200,6 +276,8 @@ namespace moz::render {
         auto audio = FMODAudioEngine::sharedEngine();
         j->musicVolume = audio->getBackgroundMusicVolume();
         audio->setBackgroundMusicVolume(0.f);
+        j->limit = std::clamp<size_t>((192u << 20) / j->pixels.size(), 2, 16);
+        j->startWriter();
         job = std::move(j);
     }
 
@@ -210,6 +288,7 @@ namespace moz::render {
         for (auto& node : j->hidden) node->setVisible(true);
         freeTarget(*j);
         progress("");
+        j->stopWriter(!keep);
         if (!keep) {
             j->ffmpeg.kill();
             std::error_code ec;
@@ -233,13 +312,13 @@ namespace moz::render {
         stopBot(true);
     }
 
-    void tick(float, geode::Function<void(float)> step) {
-        auto pl = PlayLayer::get();
-        if (!pl || !job) return;
+    // one video picture; false when the render is over
+    static bool renderFrame(PlayLayer* pl, geode::Function<void(float)>& step) {
         // the game can show the UI again during a step, so hide around it and restore after
         hideUI(pl);
-        step(1.f / job->fps);
-        if (!job) return;
+        // the tiny extra keeps every picture on the same number of physics steps
+        step(1.f / job->fps + 0.000001f);
+        if (!job) return false;
         hideUI(pl);
         bool ok = capture(pl);
         for (auto& node : job->hidden) node->setVisible(true);
@@ -247,17 +326,32 @@ namespace moz::render {
         if (!ok) {
             close(false);
             stopBot(true);
-            return notify("FFmpeg stopped, see renders/ffmpeg.log");
+            notify("FFmpeg stopped, see renders/ffmpeg.log");
+            return false;
         }
         job->frames++;
         if (pl->m_hasCompletedLevel) job->tail++;
         if (pl->m_player1 && pl->m_player1->m_isDead) job->dead++;
-        progress(fmt::format("Rendering {:.1f}s  (Stop key cancels)", job->frames / static_cast<float>(job->fps)));
-        if (job->tail >= static_cast<unsigned>(saved("render-tail", 4) * job->fps)) return finish();
+        if (job->tail >= static_cast<unsigned>(saved("render-tail", 4) * job->fps)) { finish(); return false; }
         if (job->dead >= static_cast<unsigned>(job->fps / 2)) {
             notify("The macro died here, saving what we have");
             finish();
+            return false;
         }
+        return true;
+    }
+
+    void tick(float, geode::Function<void(float)> step) {
+        // as many pictures as fit in one screen refresh slice, not just one
+        auto start = std::chrono::steady_clock::now();
+        do {
+            auto pl = PlayLayer::get();
+            if (!pl || !job || pl->m_isPaused || !renderFrame(pl, step)) return;
+        } while (std::chrono::steady_clock::now() - start < std::chrono::milliseconds(50));
+        if (!job) return;
+        float video = job->frames / static_cast<float>(job->fps);
+        float spent = std::chrono::duration<float>(std::chrono::steady_clock::now() - job->began).count();
+        progress(fmt::format("Rendering {:.1f}s  {:.2f}x speed  (Stop key cancels)", video, video / std::max(spent, .001f)));
     }
 
     void downloadFFmpeg() {

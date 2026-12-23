@@ -14,6 +14,32 @@ namespace {
 
     bool hidden[2] = {};  // icons we hid ourselves
 
+    // what the recording currently holds, per player and button
+    bool held[2][4] = {};
+    long long pressed[2][4] = {};
+
+    void forgetHeld() {
+        for (int p = 0; p < 2; p++) for (int b = 0; b < 4; b++) { held[p][b] = false; pressed[p][b] = -1000; }
+    }
+
+    // false: a repeated or too fast press that must reach neither macro nor game
+    bool record(Track& t, int p, int button, bool down, unsigned frame) {
+        int b = button & 3;
+        if (down) {
+            if (held[p][b]) return false;
+            int cps = Mod::get()->getSavedValue<int>("max-cps", 60);
+            if (cps > 0 && frame >= pressed[p][b] && frame - pressed[p][b] < 240 / cps) return false;
+            held[p][b] = true;
+            pressed[p][b] = frame;
+        } else {
+            // a release with no press is passed to the game but not saved
+            if (!held[p][b]) return true;
+            held[p][b] = false;
+        }
+        t.in.push_back({ frame, button, down });
+        return true;
+    }
+
     void hidePlayer(PlayerObject* p, int i) {
         p->toggleVisibility(false);
         hidden[i] = true;
@@ -68,8 +94,8 @@ namespace moz {
         if (!pl) { notify("Open a level first"); return false; }
         stopBot(true);
         bool two = s.twoPlayer;
-        s.rec[0] = two ? s.layer[0] : true;
-        s.rec[1] = two && s.layer[1];
+        s.rec[0] = two ? s.simple || s.layer[0] : true;
+        s.rec[1] = two && (s.simple || s.layer[1]);
         if (!two && s.layer[1] && !s.layer[0]) notify("Not a 2 player level, recording Player 1");
         for (int p = 0; p < 2; p++) {
             // the other player is never replayed while recording
@@ -82,6 +108,7 @@ namespace moz {
         unsigned f = frameOf(pl);
         for (auto& t : s.t) t.next = std::lower_bound(t.in.begin(), t.in.end(), f,
             [](Input const& i, unsigned v) { return i.frame < v; }) - t.in.begin();
+        forgetHeld();
         s.mode = Mode::Record;
         setHud(pl);
         notify(!two ? "Recording Player 1" : s.rec[0] && s.rec[1] ? "Recording Player 1 + 2" : s.rec[1] ? "Recording Player 2" : "Recording Player 1");
@@ -93,7 +120,8 @@ namespace moz {
         auto pl = PlayLayer::get();
         if (!pl) { notify("Open a level first"); return false; }
         stopBot(true);
-        bool want[2] = { s.twoPlayer ? s.layer[0] : true, s.twoPlayer && s.layer[1] };
+        bool both = s.full || s.simple;
+        bool want[2] = { s.twoPlayer ? both || s.layer[0] : true, s.twoPlayer && (both || s.layer[1]) };
         auto empty = [&] {
             for (int p = 0; p < 2; p++) if (want[p] && !best(p).in.empty()) return false;
             return true;
@@ -105,6 +133,8 @@ namespace moz {
             s.last[p] = {};
             s.play[p] = want[p] && !s.t[p].in.empty();
         }
+        s.advance = s.stepOnce = s.stepHeld = false;
+        refreshFrameButtons();
         s.mode = Mode::Play;
         pl->resetLevelFromStart();
         notify("Playing");
@@ -115,10 +145,16 @@ namespace moz {
         auto& s = state();
         if (s.mode == Mode::Record)
             for (int p = 0; p < 2; p++) if (s.rec[ownerOf(p)]) { s.t[p] = best(p); s.last[p] = {}; }
-        bool was = s.mode != Mode::Idle;
+        bool was = s.mode != Mode::Idle, playing = s.mode == Mode::Play;
         s.mode = Mode::Idle;
         s.rec[0] = s.rec[1] = s.play[0] = s.play[1] = false;
-        if (auto pl = PlayLayer::get()) { showPlayers(pl); setHud(pl); }
+        if (auto pl = PlayLayer::get()) {
+            // a macro stopped mid-click must not leave the icon holding
+            if (playing) for (auto player : { pl->m_player1, pl->m_player2 })
+                if (player) for (int b = 1; b <= 3; b++) player->releaseButton(static_cast<PlayerButton>(b));
+            showPlayers(pl);
+            setHud(pl);
+        }
         if (was && !quiet) notify("Stopped");
     }
 
@@ -164,7 +200,7 @@ class $modify(MozGame, GJBaseGameLayer) {
             }
             if (idle(this, p)) return;
             if (s.play[p] && !s.inject) return;
-            if (s.mode == Mode::Record && s.rec[p]) s.t[p].in.push_back({ frameOf(this), button, down });
+            if (s.mode == Mode::Record && s.rec[p] && !record(s.t[p], p, button, down, frameOf(this))) return;
         }
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
     }
@@ -215,7 +251,6 @@ class $modify(MozGame, GJBaseGameLayer) {
                 hidePlayer(obj, i);
             }
         }
-        setHud(pl);
     }
 };
 
@@ -230,7 +265,13 @@ class $modify(MozScheduler, CCScheduler) {
         if (!pl || pl->m_isPaused) return CCScheduler::update(dt);
         if (render::active())
             return render::tick(dt, [this](float step) { CCScheduler::update(step); });
-        if (!s.advance) return CCScheduler::update(dt * s.speed);
+        if (!s.advance) {
+            // the speed setting is for recording; a macro always plays at normal speed
+            CCScheduler::update(dt * (s.mode == Mode::Play ? 1.f : s.speed));
+            // once per screen frame: doing this every physics step slowed the game down
+            if (s.mode != Mode::Idle) if (auto now = PlayLayer::get()) setHud(now);
+            return;
+        }
         int steps = 0;
         if (s.stepOnce) {
             s.stepOnce = false;
@@ -244,6 +285,7 @@ class $modify(MozScheduler, CCScheduler) {
             }
         }
         for (int i = 0; i < steps; i++) CCScheduler::update(1.f / 240.f + 0.000001f);
+        if (steps) if (auto now = PlayLayer::get()) setHud(now);
     }
 };
 
@@ -309,6 +351,8 @@ class $modify(MozPlay, PlayLayer) {
             if (s.levelID != -1 && (s.levelID != level->m_levelID.value() || s.levelName != std::string(level->m_levelName))) {
                 for (int p = 0; p < 2; p++) { s.t[p] = {}; s.last[p] = {}; }
                 s.name.clear();
+                s.full = false;
+                s.status.clear();
             }
             s.levelID = level->m_levelID.value();
             s.levelName = level->m_levelName;
@@ -326,7 +370,7 @@ class $modify(MozPlay, PlayLayer) {
         auto& s = state();
         // the icon nobody is driving cannot die
         if (object != m_anticheatSpike && idle(this, player == m_player2 ? 1 : 0)) return;
-        if (s.noclip && !render::active() && object != m_anticheatSpike) return;
+        if (s.noclip && object != m_anticheatSpike) return;
         PlayLayer::destroyPlayer(player, object);
     }
 
@@ -341,6 +385,7 @@ class $modify(MozPlay, PlayLayer) {
             m_gameState.m_currentProgress = cp->m_fields->frame;
         }
         unsigned f = frameOf(this);
+        forgetHeld();
         for (int p = 0; p < 2; p++) {
             auto& t = s.t[p];
             if (s.mode == Mode::Record && s.rec[ownerOf(p)]) {

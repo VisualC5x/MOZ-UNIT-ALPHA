@@ -17,6 +17,7 @@ namespace moz {
         bool write(void const* data, std::size_t size);
         int finish();   // closes input, waits, returns the exit code (-1 on failure)
         void kill();
+        void abort();   // ends the process but keeps the handles
         static std::filesystem::path findInPath(wchar_t const* exe);
         static bool supported();
     };

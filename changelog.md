@@ -1,7 +1,23 @@
-# v2.0.0-alpha.8
-- Small fixes under the hood.
+# Next
+**New**
+- Macro list groups: Today, This week, This month, Older, or by first letter. Round smooth scrollbar.
+- SIMPLE MACRO button: a plain bot with no Player 1 / 2 picking.
+- Banana liquid glass style.
+- Menu fades in and out, smoother tab changes.
+- Much faster rendering, with automatic GPU encoder pick.
+- Combine now shows a clear "Combined + Saved" (or not saved) banner.
+- Assist tab shows whether Scarlet Utils is detected.
 
-# v2.0.0-alpha.7
+**Bug fixes**
+- Macros always play at normal speed, even if you recorded slowed down.
+- Less lag during record and play (status text updates once per frame).
+- Fixed click spam when recording one player with Scarlet Utils; new Spam guard (max CPS).
+- Stopping a macro no longer leaves the icon holding.
+- Macros saved at another TPS are converted.
+- Silicate .slc (v2, v3) macros can be loaded.
+- AMF / GPU encoder errors are skipped quietly and another encoder is used.
+- Render uses fixed physics steps per picture and honors Noclip, so it matches normal playback.
+
 **New stuff**
 - Menu rebuilt from zero: black and banana yellow, round buttons, a sharper font and a new icon.
 - PLAYER 1 and PLAYER 2 buttons. Pick one or both, then record, play, save, load or combine.

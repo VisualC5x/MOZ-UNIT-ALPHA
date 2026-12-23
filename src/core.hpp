@@ -21,6 +21,10 @@ namespace moz {
         std::string levelName;
         std::string name;                 // macro name typed by the user
         bool noclip = false;
+        bool simple = false;              // plain bot: no player picking
+        bool combineOk = false;
+        bool full = false;                // a combined macro is loaded, players are locked together
+        std::string status;               // result of the last combine
         float speed = 1.f;
         bool advance = false, stepOnce = false, stepHeld = false;
         float heldFor = 0, stepBank = 0;
@@ -35,7 +39,12 @@ namespace moz {
     void notify(std::string const& text);
 
     // macro files (.gdr, json flavour)
-    struct MacroInfo { std::filesystem::path path; std::string name; size_t inputs[2] = {}; };
+    // kind: 0 player 1, 1 player 2, 2 full, 3 simple
+    struct MacroInfo {
+        std::filesystem::path path; std::string name; size_t inputs[2] = {};
+        int kind = 3; unsigned frames = 0; std::filesystem::file_time_type time {};
+    };
+    std::string macroName(int kind);
     std::filesystem::path macroDir();
     std::string cleanName(std::string const& raw);
     std::string currentName();

@@ -2,13 +2,15 @@
 #include "ui.hpp"
 #include "xmas.hpp"
 #include <Geode/ui/TextInput.hpp>
+#include <Geode/ui/ScrollLayer.hpp>
+#include <chrono>
 
 using namespace moz;
 using namespace moz::ui;
 
 namespace {
     constexpr float LEFT = 116.f, WIDE = 314.f, MID = LEFT + WIDE / 2;
-    char const* const TABS[] = { "Macro", "Files", "Frame", "Render", "Assist", "Keys", "Settings" };
+    char const* const TABS[] = { "Bot", "MACROs", "Frame", "Render", "Assist", "Keys", "Settings" };
     char const* const TAB_ICONS[] = { "t_macro", "t_files", "t_frame", "t_render", "t_assist", "t_keys", "t_settings" };
 
     class RenamePopup : public geode::Popup {
@@ -17,8 +19,8 @@ namespace {
             this->setTitle("Rename macro");
             auto name = std::make_shared<std::string>(paths::text(path.stem()));
             auto input = TextInput::create(200.f, "Name", "ui.fnt"_spr);
-            input->setFilter("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_");
-            input->setMaxCharCount(40);
+            input->setFilter("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_[]+");
+            input->setMaxCharCount(64);
             input->setString(*name);
             input->setCallback([name](std::string const& v) { *name = v; });
             put(m_mainLayer, input, 120.f, 64.f);
@@ -48,6 +50,63 @@ namespace {
     class MozMenu;
     void reopen();
 
+    // wheel scrolling glides to its target instead of jumping
+    class SmoothScroll : public ScrollLayer {
+        float m_left = 0;
+        CCScale9Sprite* m_thumb = nullptr;
+        SmoothScroll(CCSize size) : ScrollLayer({ 0, 0, size.width, size.height }, true, true) {}
+        void scrollWheel(float y, float) override { m_left += y * 2.4f; }
+
+        // round thumb on the right that follows the list
+        void thumb(float dt) {
+            float view = this->getContentHeight(), all = m_contentLayer->getContentHeight();
+            if (!m_thumb) return;
+            m_thumb->setVisible(all > view + 1.f);
+            if (all <= view + 1.f) return;
+            float length = std::max(22.f, view * view / all);
+            float at = std::clamp(-m_contentLayer->getPositionY() / (all - view), 0.f, 1.f);
+            m_thumb->setContentSize({ 5.f, length });
+            float goal = length / 2 + (view - length) * at;
+            float now = m_thumb->getPositionY();
+            m_thumb->setPosition({ this->getContentWidth() + 5.f, now + (goal - now) * std::min(1.f, dt * 18.f) });
+        }
+        void update(float dt) override {
+            ScrollLayer::update(dt);
+            thumb(dt);
+            if (std::abs(m_left) < .1f) return;
+            float step = m_left * (1.f - std::exp(-dt * 10.f));
+            m_left -= step;
+            float low = std::min(0.f, this->getContentHeight() - m_contentLayer->getContentHeight());
+            m_contentLayer->setPositionY(std::clamp(m_contentLayer->getPositionY() + step, low, 0.f));
+        }
+    public:
+        static SmoothScroll* create(CCSize size) {
+            auto ret = new SmoothScroll(size);
+            ret->autorelease();
+            ret->m_thumb = pill(5.f, 30.f, YELLOW, 190);
+            ret->m_thumb->setPosition({ size.width + 5.f, size.height - 15.f });
+            ret->addChild(ret->m_thumb, 5);
+            ret->scheduleUpdate();
+            return ret;
+        }
+    };
+
+    // fade every visible part in or out, keeping its own opacity
+    void fade(CCNode* node, float time, bool in) {
+        if (!node) return;
+        if (auto rgba = typeinfo_cast<CCRGBAProtocol*>(node)) {
+            auto to = rgba->getOpacity();
+            if (in) rgba->setOpacity(0);
+            node->stopActionByTag(77);
+            auto action = CCEaseSineInOut::create(CCFadeTo::create(time, in ? to : 0));
+            action->setTag(77);
+            node->runAction(action);
+        }
+        // these two pass their opacity down on their own
+        if (typeinfo_cast<CCScale9Sprite*>(node) || typeinfo_cast<CCLabelBMFont*>(node)) return;
+        for (auto child : CCArrayExt<CCNode*>(node->getChildren())) fade(child, time, in);
+    }
+
     class MozMenu : public geode::Popup {
         CCNode* m_page = nullptr;
         CCMenu* m_menu = nullptr;
@@ -56,13 +115,19 @@ namespace {
         std::vector<CCLabelBMFont*> m_tabLabels;
         std::vector<CCSprite*> m_tabIcons;
         std::vector<MacroInfo> m_macros;
-        int m_tab = 0, m_filePage = 0;
+        int m_tab = 0, m_kind = 2, m_sort = 0;
+        std::string m_search;
+        CCNode* m_list = nullptr;
         std::string m_capturing;
+        bool m_closing = false;
+        int m_lastTab = -1;
         ListenerHandle m_keys;
 
         // rebuilding inside a button callback would delete the button mid-press
         void refresh() {
-            queueInMainThread([self = Ref(this)] { if (!self->getParent()) return; self->build(); });
+            queueInMainThread([self = Ref(this)] { if (!self->getParent()) return; self->build();
+                fade(self->m_page, .28f, true);
+            });
         }
         void select(int tab) {
             m_tab = tab;
@@ -74,13 +139,14 @@ namespace {
         // close the menu, unpause, then run
         void closeThen(std::function<void()> fn) {
             queueInMainThread([self = Ref(this), fn] {
-                self->onClose(nullptr);
+                self->shut();
                 resumeLevel();
                 fn();
             });
         }
 
         // ---- widgets ----
+        static bool glass() { return !xmas::on() && Mod::get()->getSavedValue<bool>("modern", false); }
         void add(CCNode* face, float x, float y, std::function<void()> fn) {
             auto b = item(face, std::move(fn));
             b->setPosition({ x, y });
@@ -95,7 +161,8 @@ namespace {
         void button(std::string const& t, float x, float y, float w, std::function<void()> fn, bool primary = false) {
             auto face = CCNode::create();
             face->setContentSize({ w, 24.f });
-            put(face, pill(w, 24.f, primary ? YELLOW : DARK), w / 2, 12.f);
+            put(face, pill(w, 24.f, primary ? YELLOW : DARK, glass() && !primary ? 180 : 255), w / 2, 12.f);
+            if (glass()) put(face, pill(w - 10.f, 9.f, ccWHITE, 38), w / 2, 17.f);
             put(face, fit(text(t, .42f, primary ? INK : ccWHITE), w - 10.f), w / 2, 12.f);
             add(face, x, y, std::move(fn));
         }
@@ -141,7 +208,7 @@ namespace {
             static float const speeds[] = { .1f, .25f, .5f, .75f, 1.f, 1.5f, 2.f, 3.f };
             int index = 0;
             for (int i = 0; i < 8; i++) if (speeds[i] <= state().speed + .001f) index = i;
-            stepper("Game speed", y, fmt::format("{}x", state().speed), [index](int d) {
+            stepper("Recording speed", y, fmt::format("{}x", state().speed), [index](int d) {
                 state().speed = speeds[std::clamp(index + d, 0, 7)];
             });
         }
@@ -154,14 +221,21 @@ namespace {
             auto input = TextInput::create(230.f, "Replay name", "ui.fnt"_spr);
             input->hideBG();
             input->setScale(.8f);
-            input->setMaxCharCount(40);
-            input->setFilter("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_");
+            input->setMaxCharCount(64);
+            input->setFilter("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_[]+");
             input->setString(s.name);
             input->setCallback([](std::string const& v) { state().name = v; });
             put(m_page, input, LEFT + 175.f, 232.f);
 
-            for (int p = 0; p < 2; p++) {
-                bool on = s.layer[p];
+            bool normal = PlayLayer::get() && !s.twoPlayer;
+            bool simple = normal || s.simple;
+            if (simple) {
+                backing(MID, 194.f, WIDE, 36.f, 26);
+                label("SIMPLE MACRO", MID, 199.f, .5f, YELLOW, .5f);
+                label("Plain bot, no player picking", MID, 184.f, .3f, GREY, .5f);
+            }
+            for (int p = 0; !simple && p < 2; p++) {
+                bool on = s.full || s.layer[p];
                 auto face = CCNode::create();
                 face->setContentSize({ 153.f, 36.f });
                 put(face, pill(153.f, 36.f, on ? YELLOW : DARK), 76.5f, 18.f);
@@ -169,9 +243,11 @@ namespace {
                 put(face, text(fmt::format("{} inputs", best(p).in.size()), .3f, on ? INK : GREY), 76.5f, 10.f);
                 add(face, LEFT + 76.5f + 161.f * p, 194.f, [this, p] {
                     auto& s = state();
-                    // at least one layer stays picked
+                    if (s.full) return notify("Full macro: both players are locked together");
+                    // only one player at a time
                     if (s.layer[p] && !s.layer[1 - p]) return;
-                    s.layer[p] = !s.layer[p];
+                    s.layer[p] = true;
+                    s.layer[1 - p] = false;
                     // switching player while recording restarts the take for the new one
                     if (s.mode == Mode::Record && s.twoPlayer) return closeThen([] {
                         startRecord();
@@ -189,50 +265,145 @@ namespace {
             round("save", "Save", x += gap, 145.f, 33.f, [] { saveMacro(state().layer[0], state().layer[1]); });
             round("load", "Load", x += gap, 145.f, 33.f, [this] {
                 auto ok = loadMacro(macroDir() / (currentName() + ".gdr"), state().layer[0], state().layer[1]);
+                if (ok && !state().simple && state().twoPlayer && state().layer[0] && state().layer[1]) state().full = true;
                 notify(ok ? "Loaded " + currentName() : std::string("No saved macro with this name"));
                 refresh();
             });
             round("combine", "Combine", x += gap, 145.f, 33.f, [this] {
                 if (best(0).in.empty() || best(1).in.empty()) return notify("Record or load both players first");
-                auto& name = state().name;
-                if (!name.ends_with(" combo")) name = currentName().substr(0, 34) + " combo";
-                saveMacro(true, true);
-                state().layer[0] = state().layer[1] = true;
+                auto& s = state();
+                s.name.clear();
+                s.simple = false;
+                bool ok = saveMacro(true, true);
+                s.full = ok;
+                s.combineOk = ok;
+                s.status = ok ? "COMBINED + SAVED: " + macroName(2) : std::string("COMBINED MACRO WAS NOT SAVED");
+                if (ok) s.layer[0] = s.layer[1] = true;
                 refresh();
             });
 
-            speedRow(60.f);
+            if (!normal && !s.full) button(s.simple ? "Use Player 1 / 2" : "Simple macro", MID, 98.f, 130.f, [this] {
+                auto& s = state();
+                stopBot(true);
+                s.simple = !s.simple;
+                s.status.clear();
+                refresh();
+            });
+            if (s.full) button("Unlock players", MID, 98.f, 130.f, [this] {
+                auto& s = state();
+                stopBot(true);
+                s.full = false;
+                s.layer[0] = true;
+                s.layer[1] = false;
+                s.status.clear();
+                refresh();
+            });
+            if (!s.status.empty()) {
+                put(m_page, pill(WIDE, 18.f, s.combineOk ? ccColor3B { 40, 150, 70 } : ccColor3B { 190, 50, 45 }, 235), MID, 77.f);
+                put(m_page, fit(text(s.status, .34f), WIDE - 16.f), MID, 77.f);
+            }
+            speedRow(55.f);
             auto level = PlayLayer::get();
             std::string hint = !level ? "Open a level to record or play"
                 : state().twoPlayer ? "2 player level: players are separate"
                 : "Normal level: everything goes to Player 1";
-            label(hint, MID, 26.f, .34f, GREY, .5f);
+            label(hint, MID, 24.f, .34f, GREY, .5f);
         }
 
         void filesPage() {
-            constexpr int PER = 5;
-            int pages = std::max(1, (static_cast<int>(m_macros.size()) + PER - 1) / PER);
-            m_filePage = std::clamp(m_filePage, 0, pages - 1);
-            if (m_macros.empty()) label("No saved .gdr macros yet", MID, 150.f, .45f, GREY, .5f);
-            for (int i = 0; i < PER; i++) {
-                int index = m_filePage * PER + i;
-                if (index >= static_cast<int>(m_macros.size())) break;
-                auto const m = m_macros[index];
-                float y = 228.f - 39.f * i;
-                backing(MID, y, WIDE, 35.f);
-                put(m_page, fit(text(m.name, .44f), 190.f), LEFT + 10.f, y + 6.f, 0.f);
-                label(fmt::format("L1 {}   L2 {}", m.inputs[0], m.inputs[1]), LEFT + 10.f, y - 9.f, .3f, GREY);
-                round("load", "", LEFT + WIDE - 78.f, y, 25.f, [this, m] {
-                    bool ok = loadMacro(m.path, state().layer[0], state().layer[1]);
-                    notify(ok ? "Loaded " + m.name : std::string("Could not read that file"));
-                });
-                round("edit", "", LEFT + WIDE - 48.f, y, 25.f, [this, m] {
+            static char const* const kinds[] = { "Player 1", "Player 2", "Full", "Simple" };
+            for (int i = 0; i < 4; i++)
+                button(kinds[i], LEFT + 39.f + 78.7f * i, 238.f, 74.f, [this, i] { m_kind = i; refresh(); }, m_kind == i);
+            static char const* const sorts[] = { "Newest", "Oldest", "Frames", "First letter" };
+            for (int i = 0; i < 4; i++)
+                button(sorts[i], LEFT + 39.f + 78.7f * i, 211.f, 74.f, [this, i] { m_sort = i; refresh(); }, m_sort == i);
+            auto search = TextInput::create(360.f, "Search macros", "ui.fnt"_spr);
+            search->setScale(.7f);
+            search->setFilter("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_[]+");
+            search->setString(m_search);
+            search->setCallback([this](std::string const& v) { m_search = v; fillList(); });
+            put(m_page, search, MID - 26.f, 183.f);
+            button("Folder", LEFT + WIDE - 25.f, 183.f, 50.f, [] { utils::file::openFolder(paths::native(macroDir())); });
+            m_list = CCNode::create();
+            m_page->addChild(m_list, 3);
+            fillList();
+        }
+
+        void fillList() {
+            if (!m_list) return;
+            m_list->removeAllChildren();
+            auto lower = [](std::string v) {
+                for (auto& ch : v) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                return v;
+            };
+            std::vector<MacroInfo> found;
+            for (auto& m : m_macros)
+                if (m.kind == m_kind && lower(m.name).find(lower(m_search)) != std::string::npos) found.push_back(m);
+            std::stable_sort(found.begin(), found.end(), [this, &lower](MacroInfo const& a, MacroInfo const& b) {
+                if (m_sort == 0) return a.time > b.time;
+                if (m_sort == 1) return a.time < b.time;
+                if (m_sort == 2) return a.frames > b.frames;
+                return lower(a.name) < lower(b.name);
+            });
+            if (found.empty()) {
+                put(m_list, text("No macros here yet", .45f, GREY), MID, 95.f);
+                return;
+            }
+            // group title for a macro: its age, or its first letter
+            auto group = [this](MacroInfo const& m) -> std::string {
+                if (m_sort == 2) return "";
+                if (m_sort == 3) return m.name.empty() ? std::string("#")
+                    : std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(m.name[0]))));
+                auto hours = std::chrono::duration_cast<std::chrono::hours>(std::filesystem::file_time_type::clock::now() - m.time).count();
+                return hours < 24 ? "TODAY" : hours < 24 * 7 ? "THIS WEEK" : hours < 24 * 30 ? "THIS MONTH" : "OLDER";
+            };
+            float const view = 154.f, row = 38.f, head = 16.f;
+            std::vector<std::string> titles;
+            std::string last;
+            float total = 0;
+            for (auto& m : found) {
+                auto name = group(m);
+                titles.push_back(name == last ? std::string() : name);
+                total += row + (name == last ? 0.f : head);
+                last = name;
+            }
+            float height = std::max(view, total);
+            auto scroll = SmoothScroll::create({ WIDE, view });
+            scroll->setPosition({ LEFT, 12.f });
+            scroll->m_contentLayer->setContentSize({ WIDE, height });
+            m_list->addChild(scroll);
+            float top = height;
+            for (size_t i = 0; i < found.size(); i++) {
+                auto const m = found[i];
+                auto layer = scroll->m_contentLayer;
+                if (!titles[i].empty()) {
+                    put(layer, text(titles[i], .34f, YELLOW), 8.f, top - head / 2, 0.f);
+                    top -= head;
+                }
+                float y = top - row / 2;
+                top -= row;
+                put(layer, card(WIDE, 35.f, 26), WIDE / 2, y);
+                put(layer, fit(text(m.name, .42f), 205.f), 10.f, y + 6.f, 0.f);
+                static char const* const badge[] = { "Player 1", "Player 2", "Full", "Simple" };
+                auto info = m.kind == 2 ? fmt::format("P1 {}   P2 {}   frame {}", m.inputs[0], m.inputs[1], m.frames)
+                    : fmt::format("{}   {} inputs   frame {}", badge[m.kind], m.inputs[0] + m.inputs[1], m.frames);
+                put(layer, text(info, .3f, GREY), 10.f, y - 9.f, 0.f);
+                auto menu = CCMenu::create();
+                menu->setPosition({ 0.f, 0.f });
+                layer->addChild(menu);
+                auto add = [&](char const* file, float x, std::function<void()> fn) {
+                    auto b = item(roundFace(fmt::format("{}/{}.png", Mod::get()->getID(), file).c_str(), 25.f, DARK, ccWHITE), std::move(fn));
+                    b->setPosition({ x, y });
+                    menu->addChild(b);
+                };
+                add("load", WIDE - 76.f, [this, m] { use(m); });
+                add("edit", WIDE - 47.f, [this, m] {
                     RenamePopup::open(m.path, [self = Ref(this)] {
                         self->m_macros = listMacros();
                         self->refresh();
                     });
                 });
-                round("trash", "", LEFT + WIDE - 18.f, y, 25.f, [this, m] {
+                add("trash", WIDE - 18.f, [this, m] {
                     geode::createQuickPopup("Delete", "Delete <cr>" + m.name + "</c>?", "Keep", "Delete",
                         [self = Ref(this), path = m.path](auto, bool yes) {
                             if (!yes) return;
@@ -243,10 +414,20 @@ namespace {
                         });
                 });
             }
-            round("left", "", LEFT + 14.f, 24.f, 22.f, [this] { m_filePage--; refresh(); });
-            label(fmt::format("{} / {}", m_filePage + 1, pages), LEFT + 52.f, 24.f, .38f, GREY, .5f);
-            round("right", "", LEFT + 90.f, 24.f, 22.f, [this] { m_filePage++; refresh(); });
-            button("Open folder", LEFT + WIDE - 55.f, 24.f, 110.f, [] { utils::file::openFolder(paths::native(macroDir())); });
+            scroll->m_contentLayer->setPositionY(view - height);
+            handleTouchPriority(this);
+        }
+
+        // load a macro and select the players it belongs to
+        void use(MacroInfo const& m) {
+            bool one = m.kind == 0, two = m.kind == 1;
+            if (!loadMacro(m.path, !two, !one)) return notify("Could not read that file");
+            auto& s = state();
+            s.full = m.kind == 2;
+            s.status.clear();
+            s.layer[0] = !two;
+            s.layer[1] = m.kind == 1 || m.kind == 2;
+            notify("Loaded " + m.name);
         }
 
         void framePage() {
@@ -271,11 +452,11 @@ namespace {
 
         void renderPage() {
             static char const* res[] = { "Window", "720p", "1080p", "1440p", "4K" };
-            static char const* codec[] = { "x264 (CPU)", "NVENC", "AMF" };
+            static char const* codec[] = { "Auto (fast)", "NVENC", "AMF", "x264 (CPU)", "Intel QSV" };
             choice("Resolution", 238.f, "render-res", 2, { 0, 1, 2, 3, 4 }, [](int v) { return std::string(res[std::clamp(v, 0, 4)]); });
             choice("FPS", 211.f, "render-fps", 60, { 30, 60, 120, 240 }, [](int v) { return fmt::to_string(v); });
             choice("Bitrate", 184.f, "render-bitrate", 25, { 8, 12, 18, 25, 40, 60, 100 }, [](int v) { return fmt::format("{} Mbps", v); });
-            choice("Encoder", 157.f, "render-codec", 0, { 0, 1, 2 }, [](int v) { return std::string(codec[std::clamp(v, 0, 2)]); });
+            choice("Encoder", 157.f, "render-codec", 0, { 0, 1, 2, 3, 4 }, [](int v) { return std::string(codec[std::clamp(v, 0, 4)]); });
             choice("Seconds after the end", 130.f, "render-tail", 4, { 1, 2, 3, 4, 6, 10 }, [](int v) { return fmt::format("{} s", v); });
             choice("Music volume", 103.f, "render-volume", 100, { 25, 50, 75, 100 }, [](int v) { return fmt::format("{}%", v); });
             flag("Level music", 76.f, "render-music", true);
@@ -295,6 +476,13 @@ namespace {
         void assistPage() {
             toggle("Noclip", 232.f, state().noclip, [](bool v) { state().noclip = v; });
             speedRow(200.f);
+            backing(MID, 168.f, WIDE, 26.f);
+            label("Scarlet Utils", LEFT + 10.f, 168.f);
+            bool found = Loader::get()->isModLoaded("scarlet.utils");
+            label(found ? "Detected: its clicks are recorded" : "Not installed", LEFT + WIDE - 10.f, 168.f, .32f, found ? YELLOW : GREY, 1.f);
+            choice("Spam guard (max CPS)", 136.f, "max-cps", 60, { 0, 15, 30, 60, 120 },
+                [](int v) { return v ? fmt::to_string(v) : std::string("Off"); });
+            label("Silicate .slc files: put them in the macro folder", MID, 106.f, .32f, GREY, .5f);
         }
 
         void keysPage() {
@@ -331,7 +519,7 @@ namespace {
             button("GitHub page", LEFT + 77.f, 146.f, 150.f, [] {
                 utils::web::openLinkInBrowser("https://github.com/VisualC5x/MOZ-UNIT-ALPHA");
             });
-            toggle("Modern gradient style", 82.f, Mod::get()->getSavedValue<bool>("modern", false), [](bool v) {
+            toggle("Banana liquid glass", 82.f, Mod::get()->getSavedValue<bool>("modern", false), [](bool v) {
                 Mod::get()->setSavedValue<bool>("modern", v);
                 queueInMainThread([] { reopen(); });
             });
@@ -348,12 +536,18 @@ namespace {
             m_page->addChild(m_menu, 2);
 
             m_title->setString(TABS[m_tab]);
+            // a new tab slides up a little while it fades in
+            if (m_lastTab != m_tab) {
+                m_page->setPosition({ 0.f, -8.f });
+                m_page->runAction(CCEaseSineOut::create(CCMoveTo::create(.28f, { 0.f, 0.f })));
+                m_lastTab = m_tab;
+            }
             for (int i = 0; i < 7; i++) {
                 m_tabLabels[i]->setColor(i == m_tab ? INK : ccWHITE);
                 m_tabIcons[i]->setColor(i == m_tab ? INK : YELLOW);
             }
             m_highlight->stopAllActions();
-            m_highlight->runAction(CCEaseSineOut::create(CCMoveTo::create(.15f, { 53.f, 232.f - 31.f * m_tab })));
+            m_highlight->runAction(CCEaseSineOut::create(CCMoveTo::create(.28f, { 53.f, 232.f - 31.f * m_tab })));
 
             switch (m_tab) {
                 case 0: macroPage(); break;
@@ -390,6 +584,7 @@ namespace {
 
         bool init() {
             if (!Popup::init(440.f, 290.f)) return false;
+            m_noElasticity = true;
             m_bgSprite->setVisible(false);
             auto close = roundFace("plus.png"_spr, 26.f, YELLOW, INK);
             // a plus turned by 45 degrees is our close cross
@@ -400,7 +595,9 @@ namespace {
             m_closeBtn->setEnabled(false);
             m_buttonMenu->addChild(closeButton);
 
-            put(m_mainLayer, CCSprite::create("panel.png"_spr), 220.f, 145.f)->setZOrder(-1);
+            auto plate = put(m_mainLayer, CCSprite::create("panel.png"_spr), 220.f, 145.f);
+            plate->setZOrder(-2);
+            plate->setVisible(false);
             xmas::backdrop(m_mainLayer, { 440.f, 290.f }, true);
             auto logo = CCSprite::create("btn.png"_spr);
             logo->setScale(30.f / logo->getContentSize().height);
@@ -464,8 +661,22 @@ namespace {
             Popup::onExit();
         }
 
+        void finishClose() { Popup::onClose(nullptr); }
+
     public:
-        void shut() { this->onClose(nullptr); }
+        void show() override {
+            Popup::show();
+            fade(m_mainLayer, .32f, true);
+        }
+        void onClose(CCObject*) override {
+            if (m_closing) return;
+            m_closing = true;
+            fade(m_mainLayer, .2f, false);
+            this->runAction(CCSequence::create(CCDelayTime::create(.2f),
+                CCCallFunc::create(this, callfunc_selector(MozMenu::finishClose)), nullptr));
+        }
+        // close right now, without the fade
+        void shut() { Popup::onClose(nullptr); }
         static MozMenu* create() {
             auto ret = new MozMenu();
             if (ret->init()) { ret->autorelease(); return ret; }

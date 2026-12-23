@@ -61,7 +61,12 @@ namespace moz {
         return static_cast<int>(code);
     }
 
+    void Process::abort() {
+        if (m_process) TerminateProcess(m_process, 1);
+    }
+
     void Process::kill() {
+        this->abort();
         if (m_stdin) { CloseHandle(m_stdin); m_stdin = nullptr; }
         if (!m_process) return;
         TerminateProcess(m_process, 1);
@@ -83,6 +88,7 @@ namespace moz {
     bool Process::write(void const*, std::size_t) { return false; }
     int Process::finish() { return -1; }
     void Process::kill() {}
+    void Process::abort() {}
     std::filesystem::path Process::findInPath(wchar_t const*) { return {}; }
 }
 #endif

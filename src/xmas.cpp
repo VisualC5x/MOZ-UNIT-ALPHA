@@ -23,6 +23,7 @@ varying vec2 v_pos;
 uniform float u_time;
 uniform vec2 u_size;
 uniform float u_panel;
+uniform float u_alpha;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 
@@ -54,17 +55,49 @@ void main() {
     }
 
     float alpha = 0.45 * smoothstep(0.25, 1.0, uv.y);
+    if (u_panel > 2.5) {
+        vec2 q = abs(v_pos - u_size * 0.5) - (u_size * 0.5 - 18.0);
+        float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 18.0;
+        vec3 glass = mix(vec3(0.07, 0.05, 0.02), vec3(0.17, 0.12, 0.03), uv.y);
+        for (int i = 0; i < 4; i++) {
+            float k = float(i);
+            vec2 c = vec2(0.5 + 0.42 * sin(t * 0.27 + k * 1.9), 0.5 + 0.38 * cos(t * 0.21 + k * 2.7)) * u_size;
+            vec2 away = v_pos - c;
+            glass += vec3(1.0, 0.76, 0.08) * exp(-dot(away, away) / 3400.0) * 0.17;
+        }
+        float shine = exp(-pow((uv.x + uv.y * 0.6 - 0.55 - 0.12 * sin(t * 0.4)) * 9.0, 2.0));
+        glass += shine * 0.07 + smoothstep(0.75, 1.0, uv.y) * 0.08;
+        float rim = smoothstep(-2.6, -1.0, d);
+        glass = mix(glass, vec3(1.0, 0.90, 0.45), rim * (0.45 + 0.4 * uv.y));
+        glass += vec3(1.0, 0.85, 0.3) * exp(min(d, 0.0) * 0.2) * 0.14;
+        float a = mix(0.88, 1.0, rim) * (1.0 - smoothstep(-1.0, 0.5, d));
+        gl_FragColor = vec4(glass, a * u_alpha);
+        return;
+    }
     if (u_panel > 1.5) {
-        vec2 q = abs(v_pos - u_size * 0.5) - (u_size * 0.5 - 14.0);
-        float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 14.0;
-        float m = 0.5 + 0.5 * sin(uv.x * 2.5 + uv.y * 1.8 + t * 0.5);
-        float n = 0.5 + 0.5 * sin(uv.x * 1.7 - uv.y * 2.9 - t * 0.35);
-        vec3 base = mix(vec3(0.06, 0.07, 0.16), vec3(0.20, 0.07, 0.28), m);
-        base = mix(base, vec3(0.03, 0.20, 0.27), n * 0.65);
-        vec3 edge = mix(vec3(0.25, 0.85, 1.0), vec3(0.85, 0.35, 1.0), 0.5 + 0.5 * sin(atan(uv.y - 0.5, uv.x - 0.5) * 2.0 + t * 1.4));
-        base = mix(base, edge, smoothstep(-2.5, -1.5, d));
-        base += edge * exp(min(d, 0.0) * 0.16) * 0.22;
-        gl_FragColor = vec4(base, 0.97 * (1.0 - smoothstep(-1.0, 0.5, d)));
+        vec2 q = abs(v_pos - u_size * 0.5) - (u_size * 0.5 - 20.0);
+        float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 20.0;
+        // slow ripples bend everything behind the glass
+        vec2 p = v_pos + 9.0 * vec2(sin(v_pos.y * 0.025 + t * 0.7), cos(v_pos.x * 0.021 - t * 0.55));
+        vec3 glass = mix(vec3(0.13, 0.07, 0.01), vec3(0.27, 0.16, 0.02), p.y / u_size.y);
+        float field = 0.0;
+        for (int i = 0; i < 5; i++) {
+            float k = float(i);
+            vec2 c = vec2(0.5 + 0.40 * sin(t * (0.17 + k * 0.03) + k * 2.1), 0.5 + 0.36 * cos(t * (0.23 - k * 0.02) + k * 1.3)) * u_size;
+            vec2 away = p - c;
+            field += (1500.0 + k * 260.0) / (dot(away, away) + 500.0);
+        }
+        float blob = smoothstep(0.75, 1.35, field);
+        vec3 banana = mix(vec3(1.0, 0.48, 0.03), vec3(1.0, 0.85, 0.10), 0.5 + 0.5 * sin(p.x * 0.012 + t * 0.5));
+        glass = mix(glass, banana * 0.55, blob * 0.60);
+        glass += vec3(1.0, 0.95, 0.65) * smoothstep(0.22, 0.0, abs(field - 1.05)) * 0.16;
+        float sweep = exp(-pow((uv.x + uv.y * 0.55 - fract(t * 0.09) * 2.6 + 0.4) * 8.0, 2.0));
+        glass += sweep * 0.10 + smoothstep(0.72, 1.0, uv.y) * 0.11;
+        float rim = smoothstep(-2.8, -0.8, d);
+        glass = mix(glass, vec3(1.0, 0.93, 0.55), rim * (0.40 + 0.45 * uv.y));
+        glass += vec3(1.0, 0.72, 0.15) * exp(min(d, 0.0) * 0.14) * 0.20;
+        float a = mix(0.90, 1.0, rim) * (1.0 - smoothstep(-1.0, 0.5, d));
+        gl_FragColor = vec4(glass, a * u_alpha);
         return;
     }
     if (u_panel > 0.5) {
@@ -76,18 +109,18 @@ void main() {
         color = mix(color, mix(vec3(0.86, 0.10, 0.16), vec3(0.97), stripe), frame);
         color += exp(-abs(d + 8.0) * 0.35) * vec3(1.0, 0.75, 0.3) * (0.18 + 0.07 * sin(t * 3.0));
     }
-    gl_FragColor = vec4(color, alpha);
+    gl_FragColor = vec4(color, alpha * u_alpha);
 }
 )";
 
-    class Sky : public CCNode {
+    class Sky : public CCNodeRGBA {
         CCGLProgram* m_shader = nullptr;
         float m_time = 0;
         float m_panel = 0;
-        GLint m_uTime = 0, m_uSize = 0, m_uPanel = 0;
+        GLint m_uTime = 0, m_uSize = 0, m_uPanel = 0, m_uAlpha = 0;
 
         bool setup(CCSize size, float panel) {
-            if (!CCNode::init()) return false;
+            if (!CCNodeRGBA::init()) return false;
             this->setContentSize(size);
             m_panel = panel;
             auto shader = new CCGLProgram();
@@ -99,6 +132,7 @@ void main() {
             m_uTime = shader->getUniformLocationForName("u_time");
             m_uSize = shader->getUniformLocationForName("u_size");
             m_uPanel = shader->getUniformLocationForName("u_panel");
+            m_uAlpha = shader->getUniformLocationForName("u_alpha");
             this->scheduleUpdate();
             return true;
         }
@@ -111,6 +145,7 @@ void main() {
             m_shader->setUniformLocationWith1f(m_uTime, m_time);
             m_shader->setUniformLocationWith2f(m_uSize, size.width, size.height);
             m_shader->setUniformLocationWith1f(m_uPanel, m_panel);
+            m_shader->setUniformLocationWith1f(m_uAlpha, this->getOpacity() / 255.f);
             ccGLBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
             ccGLEnableVertexAttribs(kCCVertexAttribFlag_Position);
             glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -406,17 +441,17 @@ namespace moz::xmas {
         ui::INK = x ? ccColor3B { 255, 255, 255 } : ccColor3B { 14, 12, 2 };
         ui::GREY = x ? ccColor3B { 190, 215, 200 } : ccColor3B { 150, 148, 140 };
         if (m) {
-            ui::YELLOW = { 92, 210, 255 };
-            ui::DARK = { 42, 38, 76 };
-            ui::CARD = { 190, 210, 255 };
-            ui::GREY = { 170, 175, 205 };
+            ui::YELLOW = { 255, 196, 36 };
+            ui::DARK = { 92, 58, 12 };
+            ui::CARD = { 255, 232, 160 };
+            ui::GREY = { 226, 205, 150 };
         }
     }
 
     void backdrop(CCNode* parent, CCSize size, bool panel) {
         bool modern = panel && !on() && Mod::get()->getSavedValue<bool>("modern", false);
-        if (!parent || (!on() && !modern)) return;
-        if (auto sky = Sky::create(size, modern ? 2.f : panel ? 1.f : 0.f)) {
+        if (!parent || (!on() && !panel)) return;
+        if (auto sky = Sky::create(size, modern ? 2.f : on() ? (panel ? 1.f : 0.f) : 3.f)) {
             sky->setID("xmas-sky"_spr);
             parent->addChild(sky, panel ? -1 : -10);
         }
