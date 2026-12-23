@@ -1,4 +1,4 @@
-# Next
+# v2.0.0-alpha.2
 **New stuff**
 - Menu rebuilt from zero: black and banana yellow, round buttons, a sharper font and a new icon.
 - LAYER 1 and LAYER 2 buttons. Pick one or both, then record, play, save, load or combine.
