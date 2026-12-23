@@ -165,8 +165,8 @@ namespace {
                 auto face = CCNode::create();
                 face->setContentSize({ 153.f, 36.f });
                 put(face, pill(153.f, 36.f, on ? YELLOW : DARK), 76.5f, 18.f);
-                put(face, text(p ? "LAYER 2" : "LAYER 1", .5f, on ? INK : ccWHITE), 76.5f, 23.f);
-                put(face, text(fmt::format("Player {}  -  {} inputs", p + 1, best(p).in.size()), .3f, on ? INK : GREY), 76.5f, 10.f);
+                put(face, text(p ? "PLAYER 2" : "PLAYER 1", .5f, on ? INK : ccWHITE), 76.5f, 23.f);
+                put(face, text(fmt::format("{} inputs", best(p).in.size()), .3f, on ? INK : GREY), 76.5f, 10.f);
                 add(face, LEFT + 76.5f + 161.f * p, 194.f, [this, p] {
                     auto& s = state();
                     // at least one layer stays picked
@@ -193,7 +193,7 @@ namespace {
                 refresh();
             });
             round("combine", "Combine", x += gap, 145.f, 33.f, [this] {
-                if (best(0).in.empty() || best(1).in.empty()) return notify("Record or load both layers first");
+                if (best(0).in.empty() || best(1).in.empty()) return notify("Record or load both players first");
                 auto& name = state().name;
                 if (!name.ends_with(" combo")) name = currentName().substr(0, 34) + " combo";
                 saveMacro(true, true);
@@ -204,8 +204,8 @@ namespace {
             speedRow(60.f);
             auto level = PlayLayer::get();
             std::string hint = !level ? "Open a level to record or play"
-                : state().twoPlayer ? "2 player level: layers are separate"
-                : "Normal level: everything goes to Layer 1";
+                : state().twoPlayer ? "2 player level: players are separate"
+                : "Normal level: everything goes to Player 1";
             label(hint, MID, 26.f, .34f, GREY, .5f);
         }
 
@@ -322,8 +322,8 @@ namespace {
 
         void settingsPage() {
             backing(MID, 222.f, WIDE, 44.f);
-            label("MOZ Unit " + Mod::get()->getVersion().toVString(), LEFT + 10.f, 230.f, .5f, YELLOW);
-            label("Updates come from GitHub releases", LEFT + 10.f, 213.f, .32f, GREY);
+            label("Installed: " + Mod::get()->getVersion().toVString(), LEFT + 10.f, 230.f, .5f, YELLOW);
+            label(update::latest().empty() ? std::string("Latest: not checked yet") : "Latest release: " + update::latest(), LEFT + 10.f, 213.f, .32f, GREY);
             button("Check for update", LEFT + WIDE - 62.f, 222.f, 112.f, [] { update::check(false); });
             toggle("Check for updates on startup", 182.f, Mod::get()->getSettingValue<bool>("auto-update"), [](bool v) {
                 Mod::get()->setSettingValue<bool>("auto-update", v);

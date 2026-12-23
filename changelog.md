@@ -1,7 +1,7 @@
-# v2.0.0-alpha.6
+# Next
 **New stuff**
 - Menu rebuilt from zero: black and banana yellow, round buttons, a sharper font and a new icon.
-- LAYER 1 and LAYER 2 buttons. Pick one or both, then record, play, save, load or combine.
+- PLAYER 1 and PLAYER 2 buttons. Pick one or both, then record, play, save, load or combine.
 - While you record one player, the other stays hidden, idle and cannot die.
 - Files tab: load, rename and delete your .gdr macros.
 - Frame advance: hold Step to keep going, and choose how fast.

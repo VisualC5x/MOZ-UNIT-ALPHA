@@ -4,8 +4,8 @@
 
 ## Replay
 - Record and play macros, saved as **.gdr** files
-- **Two layers** for 2 player levels: record one player while the other stays hidden and safe
-- Combine both layers into one replay
+- **Two players** for 2 player levels: record one player while the other stays hidden and safe
+- Combine both players into one replay
 - Practice mode keeps your inputs when you respawn
 
 ## Tools

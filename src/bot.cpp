@@ -34,6 +34,12 @@ namespace {
         return s.rec[0] ? 0 : 1;
     }
 
+    // on a 2 player level, the icon that is neither recorded nor played is switched off
+    bool idle(GJBaseGameLayer* l, int i) {
+        auto& s = state();
+        return s.mode != Mode::Idle && s.twoPlayer && l->m_gameState.m_isDualMode && !s.rec[i] && !s.play[i];
+    }
+
     void setHud(PlayLayer* pl) {
         auto& s = state();
         auto hud = static_cast<CCLabelBMFont*>(pl->m_uiLayer->getChildByID("status"_spr));
@@ -64,7 +70,7 @@ namespace moz {
         bool two = s.twoPlayer;
         s.rec[0] = two ? s.layer[0] : true;
         s.rec[1] = two && s.layer[1];
-        if (!two && s.layer[1] && !s.layer[0]) notify("Not a 2 player level, recording Layer 1");
+        if (!two && s.layer[1] && !s.layer[0]) notify("Not a 2 player level, recording Player 1");
         for (int p = 0; p < 2; p++) {
             // the other player is never replayed while recording
             s.play[p] = false;
@@ -93,14 +99,14 @@ namespace moz {
             return true;
         };
         if (empty()) loadMacro(macroDir() / (currentName() + ".gdr"), want[0], want[1]);
-        if (empty()) { notify("No macro for the picked layers"); return false; }
+        if (empty()) { notify("No macro for the picked players"); return false; }
         for (int p = 0; p < 2; p++) {
             s.t[p] = best(p);
             s.last[p] = {};
             s.play[p] = want[p] && !s.t[p].in.empty();
         }
         s.mode = Mode::Play;
-        pl->resetLevel();
+        pl->resetLevelFromStart();
         notify("Playing");
         return true;
     }
@@ -156,10 +162,18 @@ class $modify(MozGame, GJBaseGameLayer) {
                 p = solo;
                 isPlayer1 = !m_gameState.m_isDualMode || solo == 0;
             }
+            if (idle(this, p)) return;
             if (s.play[p] && !s.inject) return;
             if (s.mode == Mode::Record && s.rec[p]) s.t[p].in.push_back({ frameOf(this), button, down });
         }
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
+    }
+
+    // portals, pads and orbs ignore the switched off icon, so it cannot change the other one
+    bool canBeActivatedByPlayer(PlayerObject* player, EffectGameObject* object) {
+        auto pl = PlayLayer::get();
+        if (pl && static_cast<GJBaseGameLayer*>(pl) == this && idle(this, player == m_player2 ? 1 : 0)) return false;
+        return GJBaseGameLayer::canBeActivatedByPlayer(player, object);
     }
 
     void processCommands(float dt, bool isHalfTick, bool isLastTick) {
@@ -188,6 +202,8 @@ class $modify(MozGame, GJBaseGameLayer) {
             auto& t = s.t[i];
             if (s.mode == Mode::Record && s.rec[p]) {
                 if (obj->m_isDead) continue;
+                // a broken frame number must not ask for gigabytes of memory
+                if (f > 5000000) continue;
                 if (f >= t.pos.size()) t.pos.resize(f + 1);
                 t.pos[f] = { obj->getPositionX(), obj->getPositionY(), obj->getRotation(), true };
             } else if (s.play[p]) {
@@ -195,7 +211,7 @@ class $modify(MozGame, GJBaseGameLayer) {
                     obj->setPosition({ t.pos[f].x, t.pos[f].y });
                     obj->setRotation(t.pos[f].rot);
                 }
-            } else if (s.mode == Mode::Record && s.twoPlayer && m_gameState.m_isDualMode) {
+            } else if (idle(this, i)) {
                 hidePlayer(obj, i);
             }
         }
@@ -309,10 +325,7 @@ class $modify(MozPlay, PlayLayer) {
     void destroyPlayer(PlayerObject* player, GameObject* object) {
         auto& s = state();
         // the icon nobody is driving cannot die
-        if (s.mode == Mode::Record && s.twoPlayer && m_gameState.m_isDualMode) {
-            int p = player == m_player2 ? 1 : 0;
-            if (!s.rec[p] && !s.play[p] && object != m_anticheatSpike) return;
-        }
+        if (object != m_anticheatSpike && idle(this, player == m_player2 ? 1 : 0)) return;
         if (s.noclip && !render::active() && object != m_anticheatSpike) return;
         PlayLayer::destroyPlayer(player, object);
     }

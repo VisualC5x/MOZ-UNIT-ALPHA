@@ -6,7 +6,7 @@ namespace moz {
         return s;
     }
 
-    unsigned frameOf(GJBaseGameLayer* l) { return l->m_gameState.m_currentProgress; }
+    unsigned frameOf(GJBaseGameLayer* l) { return std::max<int>(0, l->m_gameState.m_currentProgress); }
 
     size_t reach(Track const& t) {
         return std::max<size_t>(t.pos.size(), t.in.empty() ? 0 : t.in.back().frame + 1);

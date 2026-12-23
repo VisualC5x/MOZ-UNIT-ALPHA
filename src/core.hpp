@@ -70,6 +70,7 @@ namespace moz {
     }
     namespace update {
         void check(bool silent);
+        std::string latest();   // newest release seen, empty until checked
         void releases();   // download counts and dates of every release
     }
 }

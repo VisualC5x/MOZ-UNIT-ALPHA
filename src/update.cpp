@@ -9,6 +9,7 @@ namespace moz::update {
         constexpr auto LATEST = "https://api.github.com/repos/VisualC5x/MOZ-UNIT-ALPHA/releases/latest";
         async::TaskHolder<web::WebResponse> task;
         bool busy = false;
+        std::string newest;
 
         web::WebRequest request() {
             auto r = web::WebRequest();
@@ -72,6 +73,8 @@ namespace moz::update {
         });
     }
 
+    std::string latest() { return newest; }
+
     void check(bool silent) {
         if (busy) return;
         busy = true;
@@ -86,6 +89,7 @@ namespace moz::update {
             auto tag = json["tag_name"].asString().unwrapOr("");
             auto latest = VersionInfo::parse(tag);
             if (!latest) return fail("No release found");
+            newest = tag;
             if (!(latest.unwrap() > Mod::get()->getVersion())) return fail("You have the latest version");
             std::string url;
             for (auto& asset : json["assets"]) {
