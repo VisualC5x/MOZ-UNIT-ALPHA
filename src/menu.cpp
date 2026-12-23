@@ -50,12 +50,24 @@ namespace {
     class MozMenu;
     void reopen();
 
+    // scrollWheel returns bool on one SDK and void on another, so copy the game's own type
+    template <class C, class R> R wheelType(R (C::*)(float, float));
+    using WheelResult = decltype(wheelType(&cocos2d::CCLayer::scrollWheel));
+
     // wheel scrolling glides to its target instead of jumping
     class SmoothScroll : public ScrollLayer {
         float m_left = 0;
         CCScale9Sprite* m_thumb = nullptr;
         SmoothScroll(CCSize size) : ScrollLayer({ 0, 0, size.width, size.height }, true, true) {}
-        void scrollWheel(float y, float) override { m_left += y * 2.4f; }
+        WheelResult scrollWheel(float y, float) override {
+            // only when the mouse is over the list, and never a broken number
+            auto mouse = this->convertToNodeSpace(geode::cocos::getMousePos());
+            bool over = CCRect(0.f, 0.f, this->getContentWidth() + 10.f, this->getContentHeight()).containsPoint(mouse);
+            if (!over || !std::isfinite(y)) return WheelResult(false);
+            float span = std::max(0.f, m_contentLayer->getContentHeight() - this->getContentHeight());
+            m_left = std::clamp(m_left + y * 2.4f, -span, span);
+            return WheelResult(true);
+        }
 
         // round thumb on the right that follows the list
         void thumb(float dt) {
@@ -73,16 +85,24 @@ namespace {
         void update(float dt) override {
             ScrollLayer::update(dt);
             thumb(dt);
+            // a finger on the list wins over a wheel glide
+            if (m_touchDown) m_left = 0;
             if (std::abs(m_left) < .1f) return;
             float step = m_left * (1.f - std::exp(-dt * 10.f));
             m_left -= step;
             float low = std::min(0.f, this->getContentHeight() - m_contentLayer->getContentHeight());
-            m_contentLayer->setPositionY(std::clamp(m_contentLayer->getPositionY() + step, low, 0.f));
+            // setPosition also updates which rows are drawn
+            m_contentLayer->setPosition({ m_contentLayer->getPositionX(),
+                std::clamp(m_contentLayer->getPositionY() + step, low, 0.f) });
         }
     public:
         static SmoothScroll* create(CCSize size) {
             auto ret = new SmoothScroll(size);
             ret->autorelease();
+            // SDK 6 centres a scroll layer on its position, SDK 5 does not
+            ret->setAnchorPoint({ 0.f, 0.f });
+            // a swipe that starts on a button scrolls the list instead of pressing it
+            ret->setStealingTouches(true);
             ret->m_thumb = pill(5.f, 30.f, YELLOW, 190);
             ret->m_thumb->setPosition({ size.width + 5.f, size.height - 15.f });
             ret->addChild(ret->m_thumb, 5);
@@ -389,11 +409,14 @@ namespace {
                     : fmt::format("{}   {} inputs   frame {}", badge[m.kind], m.inputs[0] + m.inputs[1], m.frames);
                 put(layer, text(info, .3f, GREY), 10.f, y - 9.f, 0.f);
                 auto menu = CCMenu::create();
-                menu->setPosition({ 0.f, 0.f });
+                menu->ignoreAnchorPointForPosition(false);
+                menu->setAnchorPoint({ 0.f, 0.f });
+                menu->setContentSize({ WIDE, 35.f });
+                menu->setPosition({ 0.f, y - 17.5f });
                 layer->addChild(menu);
                 auto add = [&](char const* file, float x, std::function<void()> fn) {
                     auto b = item(roundFace(fmt::format("{}/{}.png", Mod::get()->getID(), file).c_str(), 25.f, DARK, ccWHITE), std::move(fn));
-                    b->setPosition({ x, y });
+                    b->setPosition({ x, 17.5f });
                     menu->addChild(b);
                 };
                 add("load", WIDE - 76.f, [this, m] { use(m); });
@@ -414,7 +437,7 @@ namespace {
                         });
                 });
             }
-            scroll->m_contentLayer->setPositionY(view - height);
+            scroll->m_contentLayer->setPosition({ 0.f, view - height });
             handleTouchPriority(this);
         }
 

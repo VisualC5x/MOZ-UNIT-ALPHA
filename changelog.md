@@ -9,6 +9,8 @@
 - Assist tab shows whether Scarlet Utils is detected.
 
 **Bug fixes**
+- Phones: swiping the macro list scrolls it, even when the swipe starts on a button.
+- Macro list no longer disappears or loses its buttons while scrolling (mainly GD 2.2091).
 - Macros always play at normal speed, even if you recorded slowed down.
 - Less lag during record and play (status text updates once per frame).
 - Fixed click spam when recording one player with Scarlet Utils; new Spam guard (max CPS).
