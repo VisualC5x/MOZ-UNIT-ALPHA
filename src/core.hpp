@@ -29,6 +29,7 @@ namespace moz {
         bool advance = false, stepOnce = false, stepHeld = false;
         float heldFor = 0, stepBank = 0;
         bool capturingKey = false;
+        bool exactTicks = false;          // frame step or render: no time carried over
     };
     State& state();
 

@@ -9,7 +9,8 @@ using namespace moz;
 using namespace moz::ui;
 
 namespace {
-    constexpr float LEFT = 116.f, WIDE = 314.f, MID = LEFT + WIDE / 2;
+    constexpr float LEFT = 116.f, WIDE = 394.f, MID = LEFT + WIDE / 2;
+    constexpr float MENU_W = LEFT + WIDE + 10.f, MENU_H = 290.f;
     char const* const TABS[] = { "Bot", "MACROs", "Frame", "Render", "Assist", "Keys", "Settings" };
     char const* const TAB_ICONS[] = { "t_macro", "t_files", "t_frame", "t_render", "t_assist", "t_keys", "t_settings" };
 
@@ -49,6 +50,7 @@ namespace {
 
     class MozMenu;
     void reopen();
+    bool quietShow = false;  // reopening for a theme change does not fade
 
     // scrollWheel returns bool on one SDK and void on another, so copy the game's own type
     template <class C, class R> R wheelType(R (C::*)(float, float));
@@ -77,7 +79,9 @@ namespace {
             if (all <= view + 1.f) return;
             float length = std::max(22.f, view * view / all);
             float at = std::clamp(-m_contentLayer->getPositionY() / (all - view), 0.f, 1.f);
-            m_thumb->setContentSize({ 5.f, length });
+            // the thumb is drawn scaled down, see ui::box
+            float k = m_thumb->getScale();
+            m_thumb->setContentSize({ 5.f / k, length / k });
             float goal = length / 2 + (view - length) * at;
             float now = m_thumb->getPositionY();
             m_thumb->setPosition({ this->getContentWidth() + 5.f, now + (goal - now) * std::min(1.f, dt * 18.f) });
@@ -136,20 +140,22 @@ namespace {
         std::vector<CCSprite*> m_tabIcons;
         std::vector<MacroInfo> m_macros;
         int m_tab = 0, m_kind = 2, m_sort = 0;
+        int m_open = 0;  // drop-down shown: 1 macro kind, 2 order
         std::string m_search;
         CCNode* m_list = nullptr;
         std::string m_capturing;
+        Ref<SmoothScroll> m_scroll;
+        float m_scrolled = 0;  // how far the macro list is scrolled from its top
         bool m_closing = false;
         int m_lastTab = -1;
         ListenerHandle m_keys;
 
         // rebuilding inside a button callback would delete the button mid-press
         void refresh() {
-            queueInMainThread([self = Ref(this)] { if (!self->getParent()) return; self->build();
-                fade(self->m_page, .28f, true);
-            });
+            queueInMainThread([self = Ref(this)] { if (self->getParent()) self->build(); });
         }
         void select(int tab) {
+            if (tab != m_tab) { m_scroll = nullptr; m_scrolled = 0; m_open = 0; }
             m_tab = tab;
             m_capturing.clear();
             state().capturingKey = false;
@@ -166,7 +172,6 @@ namespace {
         }
 
         // ---- widgets ----
-        static bool glass() { return !xmas::on() && Mod::get()->getSavedValue<bool>("modern", false); }
         void add(CCNode* face, float x, float y, std::function<void()> fn) {
             auto b = item(face, std::move(fn));
             b->setPosition({ x, y });
@@ -181,8 +186,7 @@ namespace {
         void button(std::string const& t, float x, float y, float w, std::function<void()> fn, bool primary = false) {
             auto face = CCNode::create();
             face->setContentSize({ w, 24.f });
-            put(face, pill(w, 24.f, primary ? YELLOW : DARK, glass() && !primary ? 180 : 255), w / 2, 12.f);
-            if (glass()) put(face, pill(w - 10.f, 9.f, ccWHITE, 38), w / 2, 17.f);
+            put(face, pill(w, 24.f, primary ? YELLOW : DARK), w / 2, 12.f);
             put(face, fit(text(t, .42f, primary ? INK : ccWHITE), w - 10.f), w / 2, 12.f);
             add(face, x, y, std::move(fn));
         }
@@ -238,14 +242,14 @@ namespace {
             auto& s = state();
             backing(MID, 232.f, WIDE, 28.f);
             label("Name", LEFT + 10.f, 232.f);
-            auto input = TextInput::create(230.f, "Replay name", "ui.fnt"_spr);
+            auto input = TextInput::create((WIDE - 84.f) / .8f, "Replay name", "ui.fnt"_spr);
             input->hideBG();
             input->setScale(.8f);
             input->setMaxCharCount(64);
             input->setFilter("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_[]+");
             input->setString(s.name);
             input->setCallback([](std::string const& v) { state().name = v; });
-            put(m_page, input, LEFT + 175.f, 232.f);
+            put(m_page, input, LEFT + 175.f + (WIDE - 314.f) / 2, 232.f);
 
             bool normal = PlayLayer::get() && !s.twoPlayer;
             bool simple = normal || s.simple;
@@ -257,11 +261,12 @@ namespace {
             for (int p = 0; !simple && p < 2; p++) {
                 bool on = s.full || s.layer[p];
                 auto face = CCNode::create();
-                face->setContentSize({ 153.f, 36.f });
-                put(face, pill(153.f, 36.f, on ? YELLOW : DARK), 76.5f, 18.f);
-                put(face, text(p ? "PLAYER 2" : "PLAYER 1", .5f, on ? INK : ccWHITE), 76.5f, 23.f);
-                put(face, text(fmt::format("{} inputs", best(p).in.size()), .3f, on ? INK : GREY), 76.5f, 10.f);
-                add(face, LEFT + 76.5f + 161.f * p, 194.f, [this, p] {
+                float const w = (WIDE - 8.f) / 2;
+                face->setContentSize({ w, 36.f });
+                put(face, pill(w, 36.f, on ? YELLOW : DARK), w / 2, 18.f);
+                put(face, text(p ? "PLAYER 2" : "PLAYER 1", .5f, on ? INK : ccWHITE), w / 2, 23.f);
+                put(face, text(fmt::format("{} inputs", best(p).in.size()), .3f, on ? INK : GREY), w / 2, 10.f);
+                add(face, LEFT + w / 2 + (w + 8.f) * p, 194.f, [this, p] {
                     auto& s = state();
                     if (s.full) return notify("Full macro: both players are locked together");
                     // only one player at a time
@@ -330,20 +335,53 @@ namespace {
             label(hint, MID, 24.f, .34f, GREY, .5f);
         }
 
+        // a closed drop-down: current choice and an arrow
+        void picker(std::string const& title, float x, float w, int id) {
+            auto face = CCNode::create();
+            face->setContentSize({ w, 26.f });
+            bool open = m_open == id;
+            put(face, pill(w, 26.f, open ? YELLOW : DARK), w / 2, 13.f);
+            put(face, fit(text(title, .4f, open ? INK : ccWHITE), w - 36.f), w / 2 - 6.f, 13.f);
+            auto arrow = icon("right.png"_spr, 9.f, open ? INK : YELLOW);
+            arrow->setRotation(open ? -90.f : 90.f);
+            arrow->setID("front"_spr);
+            put(face, arrow, w - 15.f, 13.f);
+            add(face, x, 235.f, [this, id] { m_open = m_open == id ? 0 : id; refresh(); });
+        }
+
         void filesPage() {
+            int count[4] = {};
+            for (auto& m : m_macros) if (m.kind >= 0 && m.kind < 4) count[m.kind]++;
             static char const* const kinds[] = { "Player 1", "Player 2", "Full", "Simple" };
-            for (int i = 0; i < 4; i++)
-                button(kinds[i], LEFT + 39.f + 78.7f * i, 238.f, 74.f, [this, i] { m_kind = i; refresh(); }, m_kind == i);
-            static char const* const sorts[] = { "Newest", "Oldest", "Frames", "First letter" };
-            for (int i = 0; i < 4; i++)
-                button(sorts[i], LEFT + 39.f + 78.7f * i, 211.f, 74.f, [this, i] { m_sort = i; refresh(); }, m_sort == i);
-            auto search = TextInput::create(360.f, "Search macros", "ui.fnt"_spr);
+            static char const* const sorts[] = { "Newest", "Oldest", "Most frames", "A - Z" };
+            float const w = (WIDE - 8.f) / 2;
+            float const first = LEFT + w / 2, second = LEFT + WIDE - w / 2;
+            picker(fmt::format("{} ({})", kinds[m_kind], count[m_kind]), first, w, 1);
+            picker(sorts[m_sort], second, w, 2);
+            m_list = nullptr;
+            // while a drop-down is open nothing sits under it, so no tap goes through
+            if (m_open) {
+                float const x = m_open == 1 ? first : second;
+                put(m_page, card(w, 118.f, 30), x, 158.f);
+                for (int i = 0; i < 4; i++) {
+                    auto name = m_open == 1 ? fmt::format("{} ({})", kinds[i], count[i]) : std::string(sorts[i]);
+                    button(name, x, 200.f - 28.f * i, w - 8.f, [this, i] {
+                        (m_open == 1 ? m_kind : m_sort) = i;
+                        m_open = 0;
+                        m_scroll = nullptr;
+                        m_scrolled = 0;
+                        refresh();
+                    }, (m_open == 1 ? m_kind : m_sort) == i);
+                }
+                return;
+            }
+            auto search = TextInput::create((WIDE - 62.f) / .7f, "Search macros", "ui.fnt"_spr);
             search->setScale(.7f);
             search->setFilter("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_[]+");
             search->setString(m_search);
-            search->setCallback([this](std::string const& v) { m_search = v; fillList(); });
-            put(m_page, search, MID - 26.f, 183.f);
-            button("Folder", LEFT + WIDE - 25.f, 183.f, 50.f, [] { utils::file::openFolder(paths::native(macroDir())); });
+            search->setCallback([this](std::string const& v) { m_search = v; m_scroll = nullptr; m_scrolled = 0; fillList(); });
+            put(m_page, search, MID - 26.f, 205.f);
+            button("Folder", LEFT + WIDE - 25.f, 205.f, 50.f, [] { utils::file::openFolder(paths::native(macroDir())); });
             m_list = CCNode::create();
             m_page->addChild(m_list, 3);
             fillList();
@@ -352,6 +390,7 @@ namespace {
         void fillList() {
             if (!m_list) return;
             m_list->removeAllChildren();
+            m_scroll = nullptr;
             auto lower = [](std::string v) {
                 for (auto& ch : v) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
                 return v;
@@ -377,7 +416,7 @@ namespace {
                 auto hours = std::chrono::duration_cast<std::chrono::hours>(std::filesystem::file_time_type::clock::now() - m.time).count();
                 return hours < 24 ? "TODAY" : hours < 24 * 7 ? "THIS WEEK" : hours < 24 * 30 ? "THIS MONTH" : "OLDER";
             };
-            float const view = 154.f, row = 38.f, head = 16.f;
+            float const view = 176.f, row = 38.f, head = 16.f;
             std::vector<std::string> titles;
             std::string last;
             float total = 0;
@@ -389,6 +428,7 @@ namespace {
             }
             float height = std::max(view, total);
             auto scroll = SmoothScroll::create({ WIDE, view });
+            m_scroll = scroll;
             scroll->setPosition({ LEFT, 12.f });
             scroll->m_contentLayer->setContentSize({ WIDE, height });
             m_list->addChild(scroll);
@@ -403,7 +443,7 @@ namespace {
                 float y = top - row / 2;
                 top -= row;
                 put(layer, card(WIDE, 35.f, 26), WIDE / 2, y);
-                put(layer, fit(text(m.name, .42f), 205.f), 10.f, y + 6.f, 0.f);
+                put(layer, fit(text(m.name, .42f), WIDE - 110.f), 10.f, y + 6.f, 0.f);
                 static char const* const badge[] = { "Player 1", "Player 2", "Full", "Simple" };
                 auto info = m.kind == 2 ? fmt::format("P1 {}   P2 {}   frame {}", m.inputs[0], m.inputs[1], m.frames)
                     : fmt::format("{}   {} inputs   frame {}", badge[m.kind], m.inputs[0] + m.inputs[1], m.frames);
@@ -437,7 +477,7 @@ namespace {
                         });
                 });
             }
-            scroll->m_contentLayer->setPosition({ 0.f, view - height });
+            scroll->m_contentLayer->setPosition({ 0.f, std::min(0.f, view - height + m_scrolled) });
             handleTouchPriority(this);
         }
 
@@ -462,7 +502,7 @@ namespace {
             static int const presets[] = { 4, 12, 30, 60, 240 };
             for (int i = 0; i < 5; i++) {
                 int v = presets[i];
-                button(fmt::format("{}/s", v), LEFT + 29.f + 64.f * i, 136.f, 56.f,
+                button(fmt::format("{}/s", v), LEFT + WIDE / 10 * (2 * i + 1), 136.f, WIDE / 5 - 8.f,
                     [this, v] { setStepRate(v); refresh(); }, stepRate() == v);
             }
             label(fmt::format("Holding Step plays at {:.3g}x of real speed", stepRate() / 240.f), MID, 108.f, .36f, YELLOW, .5f);
@@ -485,12 +525,12 @@ namespace {
             flag("Level music", 76.f, "render-music", true);
             flag("Hide all UI", 49.f, "render-hide-ui", true);
             bool ready = !render::ffmpegPath().empty();
-            button(ready ? "FFmpeg ready" : "Download FFmpeg", LEFT + 52.f, 19.f, 104.f, [ready] {
+            button(ready ? "FFmpeg ready" : "Download FFmpeg", LEFT + 60.f, 19.f, 120.f, [ready] {
                 if (ready) return notify("FFmpeg is already installed");
                 render::downloadFFmpeg();
             });
-            button("Videos folder", LEFT + 162.f, 19.f, 96.f, [] { utils::file::openFolder(paths::native(render::outputDir())); });
-            button("RENDER", LEFT + WIDE - 46.f, 19.f, 92.f, [this] {
+            button("Videos folder", MID, 19.f, 108.f, [] { utils::file::openFolder(paths::native(render::outputDir())); });
+            button("RENDER", LEFT + WIDE - 56.f, 19.f, 112.f, [this] {
                 if (!PlayLayer::get()) return notify("Open the level first");
                 closeThen([] { render::start(); });
             }, true);
@@ -539,18 +579,24 @@ namespace {
             toggle("Check for updates on startup", 182.f, Mod::get()->getSettingValue<bool>("auto-update"), [](bool v) {
                 Mod::get()->setSettingValue<bool>("auto-update", v);
             });
-            button("GitHub page", LEFT + 77.f, 146.f, 150.f, [] {
+            button("GitHub page", LEFT + WIDE / 4, 146.f, WIDE / 2 - 8.f, [] {
                 utils::web::openLinkInBrowser("https://github.com/VisualC5x/MOZ-UNIT-ALPHA");
             });
-            toggle("Banana liquid glass", 82.f, Mod::get()->getSavedValue<bool>("modern", false), [](bool v) {
-                Mod::get()->setSavedValue<bool>("modern", v);
-                queueInMainThread([] { reopen(); });
+            toggle("Matte menu (no glass or glow)", 82.f, Mod::get()->getSavedValue<bool>("matte", false), [this](bool v) {
+                Mod::get()->setSavedValue<bool>("matte", v);
+                // only the background is swapped, the menu stays open
+                if (auto old = m_mainLayer->getChildByID("xmas-sky"_spr)) old->removeFromParent();
+                xmas::backdrop(m_mainLayer, { MENU_W, MENU_H }, true);
             });
             button("Releases & downloads", MID, 114.f, 200.f, [] { update::releases(); }, true);
-            button("Open mod folder", LEFT + WIDE - 77.f, 146.f, 150.f, [] { utils::file::openFolder(paths::native(paths::saveDir())); });
+            button("Open mod folder", LEFT + WIDE * .75f, 146.f, WIDE / 2 - 8.f, [] { utils::file::openFolder(paths::native(paths::saveDir())); });
         }
 
         void build() {
+            // keep the list where it was when the page is rebuilt
+            if (m_scroll) m_scrolled = m_scroll->m_contentLayer->getPositionY()
+                - (m_scroll->getContentHeight() - m_scroll->m_contentLayer->getContentHeight());
+            m_list = nullptr;
             if (m_page) m_page->removeFromParent();
             m_page = CCNode::create();
             m_mainLayer->addChild(m_page, 2);
@@ -559,12 +605,6 @@ namespace {
             m_page->addChild(m_menu, 2);
 
             m_title->setString(TABS[m_tab]);
-            // a new tab slides up a little while it fades in
-            if (m_lastTab != m_tab) {
-                m_page->setPosition({ 0.f, -8.f });
-                m_page->runAction(CCEaseSineOut::create(CCMoveTo::create(.28f, { 0.f, 0.f })));
-                m_lastTab = m_tab;
-            }
             for (int i = 0; i < 7; i++) {
                 m_tabLabels[i]->setColor(i == m_tab ? INK : ccWHITE);
                 m_tabIcons[i]->setColor(i == m_tab ? INK : YELLOW);
@@ -581,6 +621,13 @@ namespace {
                 case 5: keysPage(); break;
                 default: settingsPage(); break;
             }
+            // only a new tab slides and fades in, a pressed button just updates
+            if (m_lastTab != -1 && m_lastTab != m_tab) {
+                m_page->setPosition({ 0.f, -8.f });
+                m_page->runAction(CCEaseSineOut::create(CCMoveTo::create(.28f, { 0.f, 0.f })));
+                fade(m_page, .28f, true);
+            }
+            m_lastTab = m_tab;
         }
 
         bool onKey(KeyboardInputData& data) {
@@ -606,7 +653,10 @@ namespace {
         }
 
         bool init() {
-            if (!Popup::init(440.f, 290.f)) return false;
+            if (!Popup::init(MENU_W, MENU_H)) return false;
+            // a touch smaller overall, and never wider or taller than the screen
+            auto win = CCDirector::get()->getWinSize();
+            m_mainLayer->setScale(std::min({ .94f, (win.width - 8.f) / MENU_W, (win.height - 8.f) / MENU_H }));
             m_noElasticity = true;
             m_bgSprite->setVisible(false);
             auto close = roundFace("plus.png"_spr, 26.f, YELLOW, INK);
@@ -618,10 +668,10 @@ namespace {
             m_closeBtn->setEnabled(false);
             m_buttonMenu->addChild(closeButton);
 
-            auto plate = put(m_mainLayer, CCSprite::create("panel.png"_spr), 220.f, 145.f);
+            auto plate = put(m_mainLayer, CCSprite::create("panel.png"_spr), MENU_W / 2, 145.f);
             plate->setZOrder(-2);
             plate->setVisible(false);
-            xmas::backdrop(m_mainLayer, { 440.f, 290.f }, true);
+            xmas::backdrop(m_mainLayer, { MENU_W, MENU_H }, true);
             auto logo = CCSprite::create("btn.png"_spr);
             logo->setScale(30.f / logo->getContentSize().height);
             put(m_mainLayer, logo, 24.f, 265.f);
@@ -659,7 +709,8 @@ namespace {
                 });
             });
             // a six armed snowflake over the button face
-            if (auto face = snowButton->getNormalImage()) {
+            if (auto holder = static_cast<CCNode*>(snowButton->getNormalImage())) {
+                auto face = static_cast<CCNode*>(holder->getChildren()->lastObject());
                 if (auto pic = static_cast<CCNode*>(face->getChildren()->lastObject())) pic->setVisible(false);
                 auto flake = CCDrawNode::create();
                 for (int i = 0; i < 3; i++) {
@@ -668,7 +719,7 @@ namespace {
                 }
                 face->addChild(flake, 5);
             }
-            snowButton->setPosition({ 422.f, 268.f });
+            snowButton->setPosition({ MENU_W - 18.f, 268.f });
             m_buttonMenu->addChild(snowButton);
 
             m_keys = KeyboardInputEvent().listen([this](KeyboardInputData& data) { return this->onKey(data); }, -1000);
@@ -689,7 +740,7 @@ namespace {
     public:
         void show() override {
             Popup::show();
-            fade(m_mainLayer, .32f, true);
+            if (!quietShow) fade(m_mainLayer, .32f, true);
         }
         void onClose(CCObject*) override {
             if (m_closing) return;
@@ -716,7 +767,9 @@ namespace {
         if (auto old = static_cast<MozMenu*>(scene->getChildByID("moz-menu"_spr))) {
             old->setID("moz-closing"_spr);
             old->shut();
+            quietShow = true;
             moz::openMenu();
+            quietShow = false;
         }
     }
 }

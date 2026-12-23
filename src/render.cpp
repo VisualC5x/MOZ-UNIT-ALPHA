@@ -22,8 +22,10 @@ namespace moz::render {
             int width = 0, height = 0, fps = 60;
             GLuint fbo = 0, texture = 0, depth = 0;
             std::vector<unsigned char> pixels;
-            unsigned frames = 0, tail = 0, dead = 0;
+            unsigned frames = 0, tail = 0, dead = 0, waited = 0;
             float musicVolume = 1.f, songOffset = 0.f;
+            double startTime = 0;   // level time when the render began
+            bool moving = false;    // the level has started to run
             std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
             std::vector<Ref<CCNode>> hidden;
 
@@ -174,8 +176,10 @@ namespace moz::render {
             std::filesystem::path output, float offset, int volume) {
             std::thread([=] {
                 Process p;
-                std::wstring cmd = quote(ffmpeg) + L" -y -loglevel error -i " + quote(video) + L" -ss " + std::to_wstring(offset)
-                    + L" -i " + quote(song) + L" -map 0:v -map 1:a -c:v copy -af volume=" + std::to_wstring(volume / 100.f)
+                std::wstring cmd = quote(ffmpeg) + L" -y -loglevel error -i " + quote(video)
+                    // trimmed after decoding: seeking inside an mp3 (-ss) is only approximate
+                    + L" -i " + quote(song) + L" -map 0:v -map 1:a -c:v copy -af atrim=start=" + std::to_wstring(std::max(0.f, offset))
+                    + L",asetpts=PTS-STARTPTS,volume=" + std::to_wstring(volume / 100.f)
                     + L",apad -c:a aac -b:a 192k -shortest " + quote(output);
                 auto log = output.parent_path() / "audio.log";
                 bool ok = p.start(cmd, log, false) && p.finish() == 0;
@@ -241,6 +245,7 @@ namespace moz::render {
             else j->video = j->output;
         }
         j->songOffset = pl->m_levelSettings->m_songOffset;
+        j->startTime = pl->m_gameState.m_levelTime;
 
         // 0 auto, 1 NVENC, 2 AMF, 3 x264, 4 Intel QSV
         static wchar_t const* codecs[] = { nullptr, L"h264_nvenc -preset p1", L"h264_amf -quality speed",
@@ -319,6 +324,18 @@ namespace moz::render {
         // the tiny extra keeps every picture on the same number of physics steps
         step(1.f / job->fps + 0.000001f);
         if (!job) return false;
+        // pictures before the level moves would push the video behind the song
+        if (!job->moving) {
+            double now = pl->m_gameState.m_levelTime;
+            if (now <= job->startTime && ++job->waited < static_cast<unsigned>(job->fps * 3)) {
+                for (auto& node : job->hidden) node->setVisible(true);
+                job->hidden.clear();
+                return true;
+            }
+            job->moving = true;
+            // the first picture shows the level one video frame after song time 0
+            job->songOffset += static_cast<float>(std::max(0.0, now - job->startTime - 1.0 / job->fps));
+        }
         hideUI(pl);
         bool ok = capture(pl);
         for (auto& node : job->hidden) node->setVisible(true);

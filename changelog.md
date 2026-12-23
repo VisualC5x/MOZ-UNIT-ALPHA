@@ -1,5 +1,9 @@
-# v2.0.0-alpha.9
+# Next
 **New**
+- Matte menu switch (replaces Banana liquid glass).
+- Wider macro list tabs with a count for each kind.
+- Buttons update the menu without fading it again, and the list keeps its scroll position.
+- Fix attempt for slow or uneven frame advance, and for music drifting from rendered video.
 - Macro list groups: Today, This week, This month, Older, or by first letter. Round smooth scrollbar.
 - SIMPLE MACRO button: a plain bot with no Player 1 / 2 picking.
 - Banana liquid glass style.

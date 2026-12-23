@@ -188,6 +188,17 @@ namespace moz {
 }
 
 class $modify(MozGame, GJBaseGameLayer) {
+    // While stepping or rendering, the game must run exactly the physics ticks asked
+    // for. Its own timer rounds and carries leftovers, which makes steps uneven.
+    double getModifiedDelta(float dt) {
+        double normal = GJBaseGameLayer::getModifiedDelta(dt);
+        if (!state().exactTicks) return normal;
+        double tick = std::min(1.0, static_cast<double>(m_gameState.m_timeWarp)) / 240.0;
+        if (!(tick > 0.0)) return normal;
+        m_extraDelta = 0.0;
+        return std::max(1.0, std::round(dt / tick)) * tick;
+    }
+
     void handleButton(bool down, int button, bool isPlayer1) {
         auto& s = state();
         auto pl = PlayLayer::get();
@@ -264,7 +275,11 @@ class $modify(MozScheduler, CCScheduler) {
         auto pl = PlayLayer::get();
         if (!pl || pl->m_isPaused) return CCScheduler::update(dt);
         if (render::active())
-            return render::tick(dt, [this](float step) { CCScheduler::update(step); });
+            return render::tick(dt, [this](float step) {
+                state().exactTicks = true;
+                CCScheduler::update(step);
+                state().exactTicks = false;
+            });
         if (!s.advance) {
             // the speed setting is for recording; a macro always plays at normal speed
             CCScheduler::update(dt * (s.mode == Mode::Play ? 1.f : s.speed));
@@ -284,7 +299,9 @@ class $modify(MozScheduler, CCScheduler) {
                 s.stepBank = std::min(s.stepBank - steps, 1.f);
             }
         }
-        for (int i = 0; i < steps; i++) CCScheduler::update(1.f / 240.f + 0.000001f);
+        s.exactTicks = true;
+        for (int i = 0; i < steps; i++) CCScheduler::update(1.f / 240.f);
+        s.exactTicks = false;
         if (steps) if (auto now = PlayLayer::get()) setHud(now);
     }
 };

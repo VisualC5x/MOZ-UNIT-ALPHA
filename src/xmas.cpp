@@ -58,46 +58,12 @@ void main() {
     if (u_panel > 2.5) {
         vec2 q = abs(v_pos - u_size * 0.5) - (u_size * 0.5 - 18.0);
         float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 18.0;
-        vec3 glass = mix(vec3(0.07, 0.05, 0.02), vec3(0.17, 0.12, 0.03), uv.y);
-        for (int i = 0; i < 4; i++) {
-            float k = float(i);
-            vec2 c = vec2(0.5 + 0.42 * sin(t * 0.27 + k * 1.9), 0.5 + 0.38 * cos(t * 0.21 + k * 2.7)) * u_size;
-            vec2 away = v_pos - c;
-            glass += vec3(1.0, 0.76, 0.08) * exp(-dot(away, away) / 3400.0) * 0.17;
-        }
-        float shine = exp(-pow((uv.x + uv.y * 0.6 - 0.55 - 0.12 * sin(t * 0.4)) * 9.0, 2.0));
-        glass += shine * 0.07 + smoothstep(0.75, 1.0, uv.y) * 0.08;
-        float rim = smoothstep(-2.6, -1.0, d);
-        glass = mix(glass, vec3(1.0, 0.90, 0.45), rim * (0.45 + 0.4 * uv.y));
-        glass += vec3(1.0, 0.85, 0.3) * exp(min(d, 0.0) * 0.2) * 0.14;
-        float a = mix(0.88, 1.0, rim) * (1.0 - smoothstep(-1.0, 0.5, d));
-        gl_FragColor = vec4(glass, a * u_alpha);
-        return;
-    }
-    if (u_panel > 1.5) {
-        vec2 q = abs(v_pos - u_size * 0.5) - (u_size * 0.5 - 20.0);
-        float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 20.0;
-        // slow ripples bend everything behind the glass
-        vec2 p = v_pos + 9.0 * vec2(sin(v_pos.y * 0.025 + t * 0.7), cos(v_pos.x * 0.021 - t * 0.55));
-        vec3 glass = mix(vec3(0.13, 0.07, 0.01), vec3(0.27, 0.16, 0.02), p.y / u_size.y);
-        float field = 0.0;
-        for (int i = 0; i < 5; i++) {
-            float k = float(i);
-            vec2 c = vec2(0.5 + 0.40 * sin(t * (0.17 + k * 0.03) + k * 2.1), 0.5 + 0.36 * cos(t * (0.23 - k * 0.02) + k * 1.3)) * u_size;
-            vec2 away = p - c;
-            field += (1500.0 + k * 260.0) / (dot(away, away) + 500.0);
-        }
-        float blob = smoothstep(0.75, 1.35, field);
-        vec3 banana = mix(vec3(1.0, 0.48, 0.03), vec3(1.0, 0.85, 0.10), 0.5 + 0.5 * sin(p.x * 0.012 + t * 0.5));
-        glass = mix(glass, banana * 0.55, blob * 0.60);
-        glass += vec3(1.0, 0.95, 0.65) * smoothstep(0.22, 0.0, abs(field - 1.05)) * 0.16;
-        float sweep = exp(-pow((uv.x + uv.y * 0.55 - fract(t * 0.09) * 2.6 + 0.4) * 8.0, 2.0));
-        glass += sweep * 0.10 + smoothstep(0.72, 1.0, uv.y) * 0.11;
-        float rim = smoothstep(-2.8, -0.8, d);
-        glass = mix(glass, vec3(1.0, 0.93, 0.55), rim * (0.40 + 0.45 * uv.y));
-        glass += vec3(1.0, 0.72, 0.15) * exp(min(d, 0.0) * 0.14) * 0.20;
-        float a = mix(0.90, 1.0, rim) * (1.0 - smoothstep(-1.0, 0.5, d));
-        gl_FragColor = vec4(glass, a * u_alpha);
+        // black, with a faint warm white light from the top right
+        float light = smoothstep(0.25, 1.35, uv.x * 0.55 + uv.y * 0.80);
+        vec3 plate = mix(vec3(0.012, 0.012, 0.012), vec3(0.150, 0.138, 0.085), light);
+        float rim = smoothstep(-2.2, -1.0, d);
+        plate = mix(plate, vec3(0.55, 0.50, 0.28), rim * (0.20 + 0.40 * uv.y));
+        gl_FragColor = vec4(plate, (1.0 - smoothstep(-1.0, 0.5, d)) * u_alpha);
         return;
     }
     if (u_panel > 0.5) {
@@ -434,24 +400,24 @@ namespace moz::xmas {
 
     void theme() {
         bool x = on();
-        bool m = !x && Mod::get()->getSavedValue<bool>("modern", false);
         ui::YELLOW = x ? ccColor3B { 226, 46, 60 } : ccColor3B { 255, 229, 0 };
         ui::DARK = x ? ccColor3B { 24, 78, 50 } : ccColor3B { 34, 34, 38 };
         ui::CARD = x ? ccColor3B { 220, 255, 230 } : ccColor3B { 255, 244, 190 };
         ui::INK = x ? ccColor3B { 255, 255, 255 } : ccColor3B { 14, 12, 2 };
         ui::GREY = x ? ccColor3B { 190, 215, 200 } : ccColor3B { 150, 148, 140 };
-        if (m) {
-            ui::YELLOW = { 255, 196, 36 };
-            ui::DARK = { 92, 58, 12 };
-            ui::CARD = { 255, 232, 160 };
-            ui::GREY = { 226, 205, 150 };
-        }
     }
 
     void backdrop(CCNode* parent, CCSize size, bool panel) {
-        bool modern = panel && !on() && Mod::get()->getSavedValue<bool>("modern", false);
         if (!parent || (!on() && !panel)) return;
-        if (auto sky = Sky::create(size, modern ? 2.f : on() ? (panel ? 1.f : 0.f) : 3.f)) {
+        // matte: one flat solid plate, no shader
+        if (panel && ui::matte()) {
+            auto plate = ui::card(size.width, size.height, 255, on() ? ccColor3B { 18, 40, 30 } : ccColor3B { 8, 8, 9 });
+            plate->setAnchorPoint({ 0.f, 0.f });
+            plate->setID("xmas-sky"_spr);
+            parent->addChild(plate, -1);
+            return;
+        }
+        if (auto sky = Sky::create(size, on() ? (panel ? 1.f : 0.f) : 3.f)) {
             sky->setID("xmas-sky"_spr);
             parent->addChild(sky, panel ? -1 : -10);
         }
