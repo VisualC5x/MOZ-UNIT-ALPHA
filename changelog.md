@@ -1,4 +1,4 @@
-# Next
+# v2.0.0-alpha.11
 **New**
 - UNCOMBINE: split a combined macro and edit or re-record each player.
 - Editing: stop or press Record during playback to redo the macro from that moment; Save overwrites it (old file kept as .bak).
