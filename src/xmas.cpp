@@ -54,6 +54,19 @@ void main() {
     }
 
     float alpha = 0.45 * smoothstep(0.25, 1.0, uv.y);
+    if (u_panel > 1.5) {
+        vec2 q = abs(v_pos - u_size * 0.5) - (u_size * 0.5 - 14.0);
+        float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 14.0;
+        float m = 0.5 + 0.5 * sin(uv.x * 2.5 + uv.y * 1.8 + t * 0.5);
+        float n = 0.5 + 0.5 * sin(uv.x * 1.7 - uv.y * 2.9 - t * 0.35);
+        vec3 base = mix(vec3(0.06, 0.07, 0.16), vec3(0.20, 0.07, 0.28), m);
+        base = mix(base, vec3(0.03, 0.20, 0.27), n * 0.65);
+        vec3 edge = mix(vec3(0.25, 0.85, 1.0), vec3(0.85, 0.35, 1.0), 0.5 + 0.5 * sin(atan(uv.y - 0.5, uv.x - 0.5) * 2.0 + t * 1.4));
+        base = mix(base, edge, smoothstep(-2.5, -1.5, d));
+        base += edge * exp(min(d, 0.0) * 0.16) * 0.22;
+        gl_FragColor = vec4(base, 0.97 * (1.0 - smoothstep(-1.0, 0.5, d)));
+        return;
+    }
     if (u_panel > 0.5) {
         vec2 q = abs(v_pos - u_size * 0.5) - (u_size * 0.5 - 12.0);
         float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 12.0;
@@ -70,10 +83,10 @@ void main() {
     class Sky : public CCNode {
         CCGLProgram* m_shader = nullptr;
         float m_time = 0;
-        bool m_panel = false;
+        float m_panel = 0;
         GLint m_uTime = 0, m_uSize = 0, m_uPanel = 0;
 
-        bool setup(CCSize size, bool panel) {
+        bool setup(CCSize size, float panel) {
             if (!CCNode::init()) return false;
             this->setContentSize(size);
             m_panel = panel;
@@ -97,7 +110,7 @@ void main() {
             m_shader->setUniformsForBuiltins();
             m_shader->setUniformLocationWith1f(m_uTime, m_time);
             m_shader->setUniformLocationWith2f(m_uSize, size.width, size.height);
-            m_shader->setUniformLocationWith1f(m_uPanel, m_panel ? 1.f : 0.f);
+            m_shader->setUniformLocationWith1f(m_uPanel, m_panel);
             ccGLBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
             ccGLEnableVertexAttribs(kCCVertexAttribFlag_Position);
             glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -107,7 +120,7 @@ void main() {
 
     public:
         ~Sky() override { CC_SAFE_RELEASE(m_shader); }
-        static Sky* create(CCSize size, bool panel) {
+        static Sky* create(CCSize size, float panel) {
             auto ret = new Sky();
             if (ret->setup(size, panel)) { ret->autorelease(); return ret; }
             delete ret;
@@ -386,16 +399,24 @@ namespace moz::xmas {
 
     void theme() {
         bool x = on();
+        bool m = !x && Mod::get()->getSavedValue<bool>("modern", false);
         ui::YELLOW = x ? ccColor3B { 226, 46, 60 } : ccColor3B { 255, 229, 0 };
         ui::DARK = x ? ccColor3B { 24, 78, 50 } : ccColor3B { 34, 34, 38 };
         ui::CARD = x ? ccColor3B { 220, 255, 230 } : ccColor3B { 255, 244, 190 };
         ui::INK = x ? ccColor3B { 255, 255, 255 } : ccColor3B { 14, 12, 2 };
         ui::GREY = x ? ccColor3B { 190, 215, 200 } : ccColor3B { 150, 148, 140 };
+        if (m) {
+            ui::YELLOW = { 92, 210, 255 };
+            ui::DARK = { 42, 38, 76 };
+            ui::CARD = { 190, 210, 255 };
+            ui::GREY = { 170, 175, 205 };
+        }
     }
 
     void backdrop(CCNode* parent, CCSize size, bool panel) {
-        if (!parent || !on()) return;
-        if (auto sky = Sky::create(size, panel)) {
+        bool modern = panel && !on() && Mod::get()->getSavedValue<bool>("modern", false);
+        if (!parent || (!on() && !modern)) return;
+        if (auto sky = Sky::create(size, modern ? 2.f : panel ? 1.f : 0.f)) {
             sky->setID("xmas-sky"_spr);
             parent->addChild(sky, panel ? -1 : -10);
         }

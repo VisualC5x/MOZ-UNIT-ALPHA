@@ -45,6 +45,9 @@ namespace {
         }
     };
 
+    class MozMenu;
+    void reopen();
+
     class MozMenu : public geode::Popup {
         CCNode* m_page = nullptr;
         CCMenu* m_menu = nullptr;
@@ -59,7 +62,7 @@ namespace {
 
         // rebuilding inside a button callback would delete the button mid-press
         void refresh() {
-            queueInMainThread([self = Ref(this)] { if (!self->getParent()) return; self->build(); xmas::attach(self); });
+            queueInMainThread([self = Ref(this)] { if (!self->getParent()) return; self->build(); });
         }
         void select(int tab) {
             m_tab = tab;
@@ -328,6 +331,10 @@ namespace {
             button("GitHub page", LEFT + 77.f, 146.f, 150.f, [] {
                 utils::web::openLinkInBrowser("https://github.com/VisualC5x/MOZ-UNIT-ALPHA");
             });
+            toggle("Modern gradient style", 82.f, Mod::get()->getSavedValue<bool>("modern", false), [](bool v) {
+                Mod::get()->setSavedValue<bool>("modern", v);
+                queueInMainThread([] { reopen(); });
+            });
             button("Releases & downloads", MID, 114.f, 200.f, [] { update::releases(); }, true);
             button("Open mod folder", LEFT + WIDE - 77.f, 146.f, 150.f, [] { utils::file::openFolder(paths::native(paths::saveDir())); });
         }
@@ -427,10 +434,7 @@ namespace {
                 queueInMainThread([] {
                     auto scene = CCDirector::get()->getRunningScene();
                     if (!scene) return;
-                    if (auto old = static_cast<geode::Popup*>(scene->getChildByID("moz-menu"_spr))) {
-                        old->removeFromParent();
-                        openMenu();
-                    }
+                    reopen();
                     xmas::attach(scene->getChildByType<PauseLayer>(0));
                 });
             });
@@ -461,6 +465,7 @@ namespace {
         }
 
     public:
+        void shut() { this->onClose(nullptr); }
         static MozMenu* create() {
             auto ret = new MozMenu();
             if (ret->init()) { ret->autorelease(); return ret; }
@@ -468,6 +473,18 @@ namespace {
             return nullptr;
         }
     };
+}
+
+namespace {
+    void reopen() {
+        auto scene = CCDirector::get()->getRunningScene();
+        if (!scene) return;
+        if (auto old = static_cast<MozMenu*>(scene->getChildByID("moz-menu"_spr))) {
+            old->setID("moz-closing"_spr);
+            old->shut();
+            moz::openMenu();
+        }
+    }
 }
 
 namespace moz {
@@ -479,6 +496,5 @@ namespace moz {
         auto menu = MozMenu::create();
         menu->setID("moz-menu"_spr);
         menu->show();
-        xmas::attach(menu);
     }
 }
