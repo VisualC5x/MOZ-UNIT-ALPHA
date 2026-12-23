@@ -6,12 +6,13 @@
   },
   "id": "lntb017.mozunit",
   "name": "MOZ Unit Alpha",
-  "version": "v2.0.0-alpha.3",
+  "version": "v2.0.0-alpha.1",
   "developer": "lntb017",
-  "description": "Banana replay bot: two layers, .gdr macros, frame advance and rendering",
+  "description": "Banana replay bot: 2 player layers, .gdr macros, frame advance, rendering and Christmas mode",
   "repository": "https://github.com/VisualC5x/MOZ-UNIT-ALPHA",
   "links": {
-    "source": "https://github.com/VisualC5x/MOZ-UNIT-ALPHA"
+    "source": "https://github.com/VisualC5x/MOZ-UNIT-ALPHA",
+    "homepage": "https://github.com/VisualC5x/MOZ-UNIT-ALPHA/releases"
   },
   "issues": {
     "info": "Open an issue on GitHub",

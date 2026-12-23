@@ -3,7 +3,7 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 project(MOZUnit VERSION 2.0.0)
 add_library(${PROJECT_NAME} SHARED
-    src/bot.cpp src/macro.cpp src/menu.cpp src/render.cpp src/process.cpp src/update.cpp src/main.cpp)
+    src/bot.cpp src/macro.cpp src/menu.cpp src/render.cpp src/process.cpp src/update.cpp src/main.cpp src/xmas.cpp)
 if (NOT DEFINED ENV{GEODE_SDK})
     message(FATAL_ERROR "GEODE_SDK is not set")
 endif()

@@ -70,5 +70,6 @@ namespace moz {
     }
     namespace update {
         void check(bool silent);
+        void releases();   // download counts and dates of every release
     }
 }

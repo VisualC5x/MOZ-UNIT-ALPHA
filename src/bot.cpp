@@ -12,9 +12,26 @@ namespace {
     // layer that drives player object i (0 or 1)
     int ownerOf(int i) { return state().twoPlayer ? i : 0; }
 
+    bool hidden[2] = {};  // icons we hid ourselves
+
+    void hidePlayer(PlayerObject* p, int i) {
+        p->toggleVisibility(false);
+        hidden[i] = true;
+    }
+
     void showPlayers(GJBaseGameLayer* l) {
-        if (l->m_player1) l->m_player1->setVisible(true);
-        if (l->m_player2 && l->m_gameState.m_isDualMode) l->m_player2->setVisible(true);
+        PlayerObject* players[2] = { l->m_player1, l->m_player2 };
+        for (int i = 0; i < 2; i++) {
+            if (hidden[i] && players[i]) players[i]->toggleVisibility(true);
+            hidden[i] = false;
+        }
+    }
+
+    // the only layer being recorded on a 2 player level, -1 otherwise
+    int soloLayer() {
+        auto& s = state();
+        if (s.mode != Mode::Record || !s.twoPlayer || s.rec[0] == s.rec[1]) return -1;
+        return s.rec[0] ? 0 : 1;
     }
 
     void setHud(PlayLayer* pl) {
@@ -22,7 +39,13 @@ namespace {
         auto hud = static_cast<CCLabelBMFont*>(pl->m_uiLayer->getChildByID("status"_spr));
         if (!hud) return;
         std::string text;
-        if (s.mode == Mode::Record) text = fmt::format("REC  {}  {} inputs", frameOf(pl), s.t[0].in.size() + s.t[1].in.size());
+        if (s.mode == Mode::Record) {
+            // say which player this take belongs to
+            char const* who = !s.twoPlayer ? "PLAYER 1" : s.rec[0] && s.rec[1] ? "PLAYER 1 + 2" : s.rec[1] ? "PLAYER 2" : "PLAYER 1";
+            size_t count = 0;
+            for (int p = 0; p < 2; p++) if (s.rec[p]) count += s.t[p].in.size();
+            text = fmt::format("REC  {}   {}  {} inputs", who, frameOf(pl), count);
+        }
         else if (s.mode == Mode::Play) text = fmt::format("PLAY  {}", frameOf(pl));
         if (s.advance) text += fmt::format("{}FRAME ADVANCE  {}/s", text.empty() ? "" : "   ", stepRate());
         hud->setString(text.c_str());
@@ -30,8 +53,8 @@ namespace {
 }
 
 namespace moz {
-    int stepRate() { return Mod::get()->getSavedValue<int>("step-rate", 12); }
-    void setStepRate(int v) { Mod::get()->setSavedValue<int>("step-rate", v); }
+    int stepRate() { return Mod::get()->getSavedValue<int>("hold-rate", 45); }
+    void setStepRate(int v) { Mod::get()->setSavedValue<int>("hold-rate", v); }
 
     bool startRecord() {
         auto& s = state();
@@ -42,10 +65,10 @@ namespace moz {
         s.rec[0] = two ? s.layer[0] : true;
         s.rec[1] = two && s.layer[1];
         if (!two && s.layer[1] && !s.layer[0]) notify("Not a 2 player level, recording Layer 1");
-        bool playbot = Mod::get()->getSavedValue<bool>("playbot", true);
         for (int p = 0; p < 2; p++) {
-            s.play[p] = two && !s.rec[p] && playbot && !best(p).in.empty();
-            if (s.rec[p]) { s.t[p] = {}; s.last[p] = {}; }
+            // the other player is never replayed while recording
+            s.play[p] = false;
+            if (s.rec[p]) { s.last[p] = best(p); s.t[p] = {}; }
             else { s.t[p] = best(p); s.last[p] = {}; }
         }
         // position fixes of the second icon belong to layer 1 here
@@ -54,7 +77,8 @@ namespace moz {
         for (auto& t : s.t) t.next = std::lower_bound(t.in.begin(), t.in.end(), f,
             [](Input const& i, unsigned v) { return i.frame < v; }) - t.in.begin();
         s.mode = Mode::Record;
-        notify("Recording");
+        setHud(pl);
+        notify(!two ? "Recording Player 1" : s.rec[0] && s.rec[1] ? "Recording Player 1 + 2" : s.rec[1] ? "Recording Player 2" : "Recording Player 1");
         return true;
     }
 
@@ -127,6 +151,11 @@ class $modify(MozGame, GJBaseGameLayer) {
         auto pl = PlayLayer::get();
         if (pl && static_cast<GJBaseGameLayer*>(pl) == this && s.mode != Mode::Idle) {
             int p = (!isPlayer1 && m_levelSettings->m_twoPlayerMode) ? 1 : 0;
+            // recording one player: every control drives that player only
+            if (int solo = soloLayer(); solo >= 0) {
+                p = solo;
+                isPlayer1 = !m_gameState.m_isDualMode || solo == 0;
+            }
             if (s.play[p] && !s.inject) return;
             if (s.mode == Mode::Record && s.rec[p]) s.t[p].in.push_back({ frameOf(this), button, down });
         }
@@ -143,8 +172,10 @@ class $modify(MozGame, GJBaseGameLayer) {
             auto& t = s.t[p];
             while (s.play[p] && t.next < t.in.size() && t.in[t.next].frame <= f) {
                 auto i = t.in[t.next++];
+                // outside dual mode there is one icon, layer 1 wins if both play
+                if (p == 1 && !m_gameState.m_isDualMode && s.play[0]) continue;
                 s.inject = true;
-                this->handleButton(i.down, i.button, p == 0);
+                this->handleButton(i.down, i.button, p == 0 || !m_gameState.m_isDualMode);
                 s.inject = false;
             }
         }
@@ -164,8 +195,8 @@ class $modify(MozGame, GJBaseGameLayer) {
                     obj->setPosition({ t.pos[f].x, t.pos[f].y });
                     obj->setRotation(t.pos[f].rot);
                 }
-            } else if (s.mode == Mode::Record && s.twoPlayer) {
-                obj->setVisible(false);
+            } else if (s.mode == Mode::Record && s.twoPlayer && m_gameState.m_isDualMode) {
+                hidePlayer(obj, i);
             }
         }
         setHud(pl);
@@ -190,7 +221,7 @@ class $modify(MozScheduler, CCScheduler) {
             steps = 1;
         } else if (s.stepHeld) {
             s.heldFor += dt;
-            if (s.heldFor > Mod::get()->getSavedValue<int>("step-delay", 200) / 1000.f) {
+            if (s.heldFor > Mod::get()->getSavedValue<int>("step-delay", 150) / 1000.f) {
                 s.stepBank += dt * stepRate();
                 steps = std::min(static_cast<int>(s.stepBank), 8);
                 s.stepBank = std::min(s.stepBank - steps, 1.f);
@@ -244,8 +275,9 @@ class $modify(MozPlay, PlayLayer) {
 
         auto hud = ui::text("", .36f, ui::YELLOW);
         hud->setID("status"_spr);
-        hud->setAnchorPoint({ 0.f, 0.f });
-        hud->setPosition({ 5.f, 5.f });
+        hud->setAnchorPoint({ 0.f, 1.f });
+        hud->setScale(.45f);
+        hud->setPosition({ 5.f, CCDirector::get()->getWinSize().height - 18.f });
         m_uiLayer->addChild(hud, 100);
         refreshFrameButtons();
     }
@@ -279,7 +311,7 @@ class $modify(MozPlay, PlayLayer) {
         // the icon nobody is driving cannot die
         if (s.mode == Mode::Record && s.twoPlayer && m_gameState.m_isDualMode) {
             int p = player == m_player2 ? 1 : 0;
-            if (!s.rec[p] && !s.play[p]) return;
+            if (!s.rec[p] && !s.play[p] && object != m_anticheatSpike) return;
         }
         if (s.noclip && !render::active() && object != m_anticheatSpike) return;
         PlayLayer::destroyPlayer(player, object);

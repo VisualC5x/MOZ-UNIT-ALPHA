@@ -1,5 +1,6 @@
 #include "core.hpp"
 #include "ui.hpp"
+#include "xmas.hpp"
 #include <Geode/ui/TextInput.hpp>
 
 using namespace moz;
@@ -58,7 +59,7 @@ namespace {
 
         // rebuilding inside a button callback would delete the button mid-press
         void refresh() {
-            queueInMainThread([self = Ref(this)] { if (self->getParent()) self->build(); });
+            queueInMainThread([self = Ref(this)] { if (!self->getParent()) return; self->build(); xmas::attach(self); });
         }
         void select(int tab) {
             m_tab = tab;
@@ -168,6 +169,11 @@ namespace {
                     // at least one layer stays picked
                     if (s.layer[p] && !s.layer[1 - p]) return;
                     s.layer[p] = !s.layer[p];
+                    // switching player while recording restarts the take for the new one
+                    if (s.mode == Mode::Record && s.twoPlayer) return closeThen([] {
+                        startRecord();
+                        if (auto pl = PlayLayer::get()) pl->resetLevelFromStart();
+                    });
                     refresh();
                 });
             }
@@ -192,7 +198,6 @@ namespace {
                 refresh();
             });
 
-            flag("Playbot the other layer while recording", 90.f, "playbot", true);
             speedRow(60.f);
             auto level = PlayLayer::get();
             std::string hint = !level ? "Open a level to record or play"
@@ -243,9 +248,9 @@ namespace {
 
         void framePage() {
             toggle("Frame advance", 232.f, state().advance, [](bool) { toggleAdvance(); });
-            choice("Hold speed", 200.f, "step-rate", 12, { 1, 2, 4, 8, 12, 20, 30, 60, 120, 240 },
+            choice("Hold speed", 200.f, "hold-rate", 45, { 1, 2, 4, 8, 12, 20, 30, 45, 60, 120, 240 },
                 [](int v) { return fmt::format("{}/s", v); });
-            choice("Delay before repeat", 170.f, "step-delay", 200, { 0, 100, 200, 300, 500, 800 },
+            choice("Delay before repeat", 170.f, "step-delay", 150, { 0, 100, 150, 200, 300, 500, 800 },
                 [](int v) { return fmt::format("{} ms", v); });
             static int const presets[] = { 4, 12, 30, 60, 240 };
             for (int i = 0; i < 5; i++) {
@@ -323,6 +328,7 @@ namespace {
             button("GitHub page", LEFT + 77.f, 146.f, 150.f, [] {
                 utils::web::openLinkInBrowser("https://github.com/VisualC5x/MOZ-UNIT-ALPHA");
             });
+            button("Releases & downloads", MID, 114.f, 200.f, [] { update::releases(); }, true);
             button("Open mod folder", LEFT + WIDE - 77.f, 146.f, 150.f, [] { utils::file::openFolder(paths::native(paths::saveDir())); });
         }
 
@@ -388,6 +394,7 @@ namespace {
             m_buttonMenu->addChild(closeButton);
 
             put(m_mainLayer, CCSprite::create("panel.png"_spr), 220.f, 145.f)->setZOrder(-1);
+            xmas::backdrop(m_mainLayer, { 440.f, 290.f }, true);
             auto logo = CCSprite::create("btn.png"_spr);
             logo->setScale(30.f / logo->getContentSize().height);
             put(m_mainLayer, logo, 24.f, 265.f);
@@ -414,6 +421,32 @@ namespace {
                 b->setPosition({ 53.f, 232.f - 31.f * i });
                 tabs->addChild(b);
             }
+            // Christmas mode switch, top right
+            auto snowButton = item(roundFace("step.png"_spr, 22.f, xmas::on() ? YELLOW : DARK, ccWHITE), [] {
+                xmas::set(!xmas::on());
+                queueInMainThread([] {
+                    auto scene = CCDirector::get()->getRunningScene();
+                    if (!scene) return;
+                    if (auto old = static_cast<geode::Popup*>(scene->getChildByID("moz-menu"_spr))) {
+                        old->removeFromParent();
+                        openMenu();
+                    }
+                    xmas::attach(scene->getChildByType<PauseLayer>(0));
+                });
+            });
+            // a six armed snowflake over the button face
+            if (auto face = snowButton->getNormalImage()) {
+                if (auto pic = static_cast<CCNode*>(face->getChildren()->lastObject())) pic->setVisible(false);
+                auto flake = CCDrawNode::create();
+                for (int i = 0; i < 3; i++) {
+                    float a = i * 1.0472f, c = std::cos(a) * 7.f, s = std::sin(a) * 7.f;
+                    flake->drawSegment({ 11.f - c, 11.f - s }, { 11.f + c, 11.f + s }, .9f, { 1, 1, 1, 1 });
+                }
+                face->addChild(flake, 5);
+            }
+            snowButton->setPosition({ 422.f, 268.f });
+            m_buttonMenu->addChild(snowButton);
+
             m_keys = KeyboardInputEvent().listen([this](KeyboardInputData& data) { return this->onKey(data); }, -1000);
             build();
             return true;
@@ -442,8 +475,10 @@ namespace moz {
         auto scene = CCDirector::get()->getRunningScene();
         if (!scene || scene->getChildByID("moz-menu"_spr) || render::active()) return;
         if (auto pl = PlayLayer::get()) if (!pl->m_isPaused) pl->pauseGame(false);
+        xmas::theme();
         auto menu = MozMenu::create();
         menu->setID("moz-menu"_spr);
         menu->show();
+        xmas::attach(menu);
     }
 }

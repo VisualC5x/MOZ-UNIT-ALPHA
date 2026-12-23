@@ -4,11 +4,11 @@ using namespace geode::prelude;
 
 // small widget kit: black and banana yellow, round buttons
 namespace moz::ui {
-    inline constexpr ccColor3B YELLOW { 255, 229, 0 };
-    inline constexpr ccColor3B DARK { 34, 34, 38 };
-    inline constexpr ccColor3B CARD { 255, 244, 190 };
-    inline constexpr ccColor3B INK { 14, 12, 2 };
-    inline constexpr ccColor3B GREY { 150, 148, 140 };
+    inline ccColor3B YELLOW { 255, 229, 0 };
+    inline ccColor3B DARK { 34, 34, 38 };
+    inline ccColor3B CARD { 255, 244, 190 };
+    inline ccColor3B INK { 14, 12, 2 };
+    inline ccColor3B GREY { 150, 148, 140 };
 
     inline CCLabelBMFont* text(std::string const& t, float scale, ccColor3B color = ccWHITE) {
         auto l = CCLabelBMFont::create(t.c_str(), "ui.fnt"_spr);

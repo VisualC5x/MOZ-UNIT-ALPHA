@@ -1,17 +1,18 @@
 #include "core.hpp"
+#include "xmas.hpp"
 #include <Geode/modify/MenuLayer.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 
 using namespace moz;
 
 // same size as the game's own buttons in that row
-static void addButton(CCNode* root, char const* menuID) {
+static void addButton(CCNode* root, char const* menuID, float scale = 1.f) {
     auto menu = root->getChildByID(menuID);
     if (!menu) return;
     auto ref = menu->getChildByType<CCMenuItemSpriteExtra>(0);
     auto spr = CCSprite::create("btn.png"_spr);
     if (!spr) return;
-    float size = ref ? ref->getContentSize().height : 40.f;
+    float size = (ref ? ref->getScaledContentSize().height : 40.f) * scale;
     spr->setScale(size / spr->getContentSize().height);
     auto holder = CCNode::create();
     holder->setContentSize({ size, size });
@@ -38,7 +39,9 @@ class $modify(MozMain, MenuLayer) {
 class $modify(MozPause, PauseLayer) {
     void customSetup() {
         PauseLayer::customSetup();
-        addButton(this, "left-button-menu");
+        // right column, same size as the other buttons
+        addButton(this, "right-button-menu");
+        xmas::attach(this);
     }
 };
 
