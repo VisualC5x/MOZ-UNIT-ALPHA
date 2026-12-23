@@ -1,4 +1,4 @@
-# Next
+# v2.0.0-alpha.1
 **New stuff**
 - Rebuilt the whole mod from zero, with a new banana icon and a new button in the main and pause menus.
 - New glassy menu with a sidebar. Numpad 6 opens it and pauses the level.
