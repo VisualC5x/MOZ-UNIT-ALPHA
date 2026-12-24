@@ -1,4 +1,4 @@
-# Next
+# v2.0.0-alpha.12
 **New**
 - Render: SAVE & STOP and CANCEL buttons on screen. The Stop key now saves the part already rendered; F4 cancels.
 - UNCOMBINE: split a combined macro and edit or re-record each player.
