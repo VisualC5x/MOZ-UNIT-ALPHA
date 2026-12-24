@@ -1,5 +1,6 @@
-# v2.0.0-alpha.11
+# Next
 **New**
+- Render: SAVE & STOP and CANCEL buttons on screen. The Stop key now saves the part already rendered; F4 cancels.
 - UNCOMBINE: split a combined macro and edit or re-record each player.
 - Editing: stop or press Record during playback to redo the macro from that moment; Save overwrites it (old file kept as .bak).
 - Gravity lock: portals, pads and orbs turn the icon but the controls stay in normal gravity.
@@ -8,6 +9,9 @@
 - Macros load in the background with a loading ring.
 
 **Bug fixes**
+- Combined macro where one player went slow: while recording one player the other one now replays, and speed portals also work for a switched off icon.
+- Combine warns when the two takes ran at different speeds.
+- Menu rows no longer touch each other or the panel edge.
 - Late or missing hold glitches: recorded clicks are no longer filtered (Spam guard removed).
 - Scarlet Utils click spam while recording or playing.
 - An edited, shorter take was replaced by the old one when stopping.

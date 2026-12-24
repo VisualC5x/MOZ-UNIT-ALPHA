@@ -83,6 +83,7 @@ namespace moz::render {
         std::unique_ptr<Job> job;
         async::TaskHolder<web::WebResponse> download;
         bool downloading = false;
+        int pending = 0;   // 1 save and stop, 2 cancel: handled between two pictures
 
         int saved(char const* key, int fallback) { return Mod::get()->getSavedValue<int>(key, fallback); }
 
@@ -154,21 +155,66 @@ namespace moz::render {
             return j.push();
         }
 
+        std::string keyName(char const* key) {
+            auto setting = std::static_pointer_cast<KeybindSettingV3>(Mod::get()->getSetting(key));
+            auto const& value = setting->getValue();
+            return value.empty() ? std::string("no key") : value.front().toString();
+        }
+
+        void showCursor(bool show) {
+#ifdef GEODE_IS_WINDOWS
+            // the player may have chosen to always see the cursor
+            if (!show && GameManager::sharedState()->getGameVariable("0024")) return;
+            CCEGLView::get()->showCursor(show);
+#endif
+        }
+
+        CCMenuItem* barButton(std::string const& caption, ccColor3B color, ccColor3B ink, bool keep) {
+            auto face = CCNode::create();
+            face->setContentSize({ 150.f, 26.f });
+            auto back = ui::pill(150.f, 26.f, color);
+            back->setPosition({ 75.f, 13.f });
+            face->addChild(back);
+            auto name = ui::text(caption, .36f, ink);
+            name->setPosition({ 75.f, 13.f });
+            name->limitLabelWidth(140.f, .36f, .1f);
+            face->addChild(name);
+            return ui::item(face, [keep] { request(keep); });
+        }
+
+        // status line with two buttons. It sits on the scene, so it is never in the video.
         void progress(std::string const& text) {
             auto scene = CCDirector::get()->getRunningScene();
             if (!scene) return;
-            auto label = static_cast<CCLabelBMFont*>(scene->getChildByID("render-status"_spr));
+            auto bar = scene->getChildByID("render-status"_spr);
             if (text.empty()) {
-                if (label) label->removeFromParent();
+                if (bar) bar->removeFromParent();
                 return;
             }
-            if (!label) {
-                label = ui::text("", .4f, ui::YELLOW);
-                label->setID("render-status"_spr);
-                label->setPosition({ CCDirector::get()->getWinSize().width / 2, 12.f });
-                scene->addChild(label, 1000);
+            if (!bar) {
+                float const mid = CCDirector::get()->getWinSize().width / 2;
+                bar = CCNode::create();
+                bar->setID("render-status"_spr);
+                auto label = ui::text("", .4f, ui::YELLOW);
+                label->setID("label"_spr);
+                label->setPosition({ mid, 12.f });
+                bar->addChild(label);
+                auto menu = CCMenu::create();
+                menu->setPosition({ 0.f, 0.f });
+                // above the game's own touch layers
+                menu->setTouchPriority(-600);
+                auto save = barButton(fmt::format("SAVE & STOP  [{}]", keyName("stop")), ui::YELLOW, ui::INK, true);
+                save->setPosition({ mid - 80.f, 38.f });
+                menu->addChild(save);
+                auto drop = barButton(fmt::format("CANCEL  [{}]", keyName("render-cancel")), ui::DARK, ccWHITE, false);
+                drop->setPosition({ mid + 80.f, 38.f });
+                menu->addChild(drop);
+                bar->addChild(menu);
+                scene->addChild(bar, 1000);
+                showCursor(true);
             }
-            label->setString(text.c_str());
+            if (auto label = static_cast<CCLabelBMFont*>(bar->getChildByID("label"_spr)))
+                label->setString(text.c_str());
         }
 
         // encodes are done; add the song on a worker thread so the game stays responsive
@@ -301,6 +347,7 @@ namespace moz::render {
         audio->setBackgroundMusicVolume(0.f);
         j->limit = std::clamp<size_t>((192u << 20) / j->pixels.size(), 2, 16);
         j->startWriter();
+        pending = 0;
         job = std::move(j);
     }
 
@@ -311,6 +358,8 @@ namespace moz::render {
         for (auto& node : j->hidden) node->setVisible(true);
         freeTarget(*j);
         progress("");
+        auto pl = PlayLayer::get();
+        if (pl && !pl->m_isPaused) showCursor(false);
         j->stopWriter(!keep);
         if (!keep) {
             j->ffmpeg.kill();
@@ -333,6 +382,24 @@ namespace moz::render {
     void finish() {
         close(true);
         stopBot(true);
+    }
+
+    static void apply() {
+        int what = std::exchange(pending, 0);
+        if (!job || !what) return;
+        // nothing filmed yet, so there is nothing to save
+        if (what == 2 || !job->frames) {
+            cancel();
+            stopBot(true);
+        } else finish();
+    }
+
+    void request(bool keep) {
+        if (!job) return;
+        pending = keep ? 1 : 2;
+        auto pl = PlayLayer::get();
+        // no pictures are made while paused, so act right away
+        if (pl && pl->m_isPaused) queueInMainThread([] { apply(); });
     }
 
     // one video picture; false when the render is over
@@ -380,13 +447,14 @@ namespace moz::render {
         // as many pictures as fit in one screen refresh slice, not just one
         auto start = std::chrono::steady_clock::now();
         do {
+            if (pending) return apply();
             auto pl = PlayLayer::get();
             if (!pl || !job || pl->m_isPaused || !renderFrame(pl, step)) return;
         } while (std::chrono::steady_clock::now() - start < std::chrono::milliseconds(50));
         if (!job) return;
         float video = job->frames / static_cast<float>(job->fps);
         float spent = std::chrono::duration<float>(std::chrono::steady_clock::now() - job->began).count();
-        progress(fmt::format("Rendering {:.1f}s  {:.2f}x speed  (Stop key cancels)", video, video / std::max(spent, .001f)));
+        progress(fmt::format("Rendering {:.1f}s  {:.2f}x speed", video, video / std::max(spent, .001f)));
     }
 
     void downloadFFmpeg() {

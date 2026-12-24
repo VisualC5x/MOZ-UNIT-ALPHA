@@ -90,6 +90,7 @@ namespace moz {
         void start();
         void cancel();
         void finish();
+        void request(bool keep);   // from a button or key: save the part done, or discard
         void tick(float realDt, geode::Function<void(float)> step);
         void downloadFFmpeg();
     }

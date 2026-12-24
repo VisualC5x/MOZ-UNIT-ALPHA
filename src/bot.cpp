@@ -115,12 +115,16 @@ namespace moz {
         unsigned f = frameOf(pl);
         bool editing = false;
         for (int p = 0; p < 2; p++) {
-            // the other player is never replayed while recording
             s.play[p] = false;
             Track now = best(p);
             s.last[p] = {};
             s.backup[p] = {};
-            if (!s.rec[p]) { s.t[p] = std::move(now); continue; }
+            if (!s.rec[p]) {
+                // its macro runs along, so portals and speed act as in the full run
+                s.play[p] = two && !now.in.empty();
+                s.t[p] = std::move(now);
+                continue;
+            }
             // Edit: keep what comes before this moment, but only if the icon really is
             // where the macro has it (stopped or switched over during playback)
             auto icon = p == 1 ? pl->m_player2 : pl->m_player1;
@@ -183,7 +187,7 @@ namespace moz {
                 // nothing was recorded at all: keep the macro that was there
                 if (s.t[p].in.empty() && s.backup[p].pos.size() > s.t[p].pos.size()) s.t[p] = s.backup[p];
             }
-        bool was = s.mode != Mode::Idle, playing = s.mode == Mode::Play;
+        bool was = s.mode != Mode::Idle, playing = s.mode == Mode::Play || s.play[0] || s.play[1];
         s.mode = Mode::Idle;
         s.rec[0] = s.rec[1] = s.play[0] = s.play[1] = false;
         if (auto pl = PlayLayer::get()) {
@@ -325,11 +329,13 @@ class $modify(MozGame, GJBaseGameLayer) {
         if (pl && static_cast<GJBaseGameLayer*>(pl) == this && s.mode != Mode::Idle) {
             int p = (!isPlayer1 && m_levelSettings->m_twoPlayerMode) ? 1 : 0;
             // recording one player: every control drives that player only
-            if (int solo = soloLayer(); solo >= 0) {
+            if (int solo = soloLayer(); solo >= 0 && !s.inject) {
                 p = solo;
                 isPlayer1 = !m_gameState.m_isDualMode || solo == 0;
             }
             if (s.play[p] && !s.inject) return;
+            // recording Player 2 while Player 1 replays: the single icon belongs to Player 1
+            if (p == 1 && !m_gameState.m_isDualMode && s.play[0] && !s.inject) return;
             if (s.mode == Mode::Record && s.rec[p]) record(s.t[p], button, down, frameOf(this));
         }
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
@@ -338,7 +344,11 @@ class $modify(MozGame, GJBaseGameLayer) {
     // portals, pads and orbs ignore the switched off icon, so it cannot change the other one
     bool canBeActivatedByPlayer(PlayerObject* player, EffectGameObject* object) {
         auto pl = PlayLayer::get();
-        if (pl && static_cast<GJBaseGameLayer*>(pl) == this && idle(this, player == m_player2 ? 1 : 0)) return false;
+        if (pl && static_cast<GJBaseGameLayer*>(pl) == this && idle(this, player == m_player2 ? 1 : 0)) {
+            int id = object ? object->m_objectID : 0;
+            bool speedPortal = (id >= 200 && id <= 203) || id == 1334;
+            if (!speedPortal) return false;
+        }
         return GJBaseGameLayer::canBeActivatedByPlayer(player, object);
     }
 
@@ -347,7 +357,7 @@ class $modify(MozGame, GJBaseGameLayer) {
     void processQueuedButtons(float dt, bool clearInputQueue) {
         auto& s = state();
         auto pl = PlayLayer::get();
-        if (pl && static_cast<GJBaseGameLayer*>(pl) == this && s.mode == Mode::Play && !m_queuedButtons.empty()) {
+        if (pl && static_cast<GJBaseGameLayer*>(pl) == this && s.mode != Mode::Idle && (s.play[0] || s.play[1]) && !m_queuedButtons.empty()) {
             bool flip = GameManager::sharedState()->getGameVariable("0010");
             std::vector<PlayerButtonCommand> keep;
             for (auto const& c : m_queuedButtons) {
@@ -384,7 +394,7 @@ class $modify(MozGame, GJBaseGameLayer) {
             while (s.play[p] && t.next < t.in.size() && t.in[t.next].frame <= f) {
                 auto i = t.in[t.next++];
                 // outside dual mode there is one icon, layer 1 wins if both play
-                if (p == 1 && !m_gameState.m_isDualMode && s.play[0]) continue;
+                if (p == 1 && !m_gameState.m_isDualMode && (s.play[0] || s.rec[0])) continue;
                 s.inject = true;
                 this->handleButton(i.down, i.button, p == 0 || !m_gameState.m_isDualMode);
                 s.inject = false;
@@ -604,7 +614,8 @@ class $modify(MozPlay, PlayLayer) {
         if (s.mode == Mode::Record) {
             // the take that finished the level wins over a longer failed one
             s.last[0] = s.last[1] = {};
-            saveMacro(s.rec[0] || s.play[0], s.rec[1] || s.play[1]);
+            // only what was recorded, never the partner that just ran along
+            saveMacro(s.rec[0], s.rec[1]);
             stopBot(true);
         }
         PlayLayer::levelComplete();

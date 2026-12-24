@@ -6,7 +6,7 @@
   },
   "id": "lntb017.mozunit",
   "name": "MOZ Unit Alpha",
-  "version": "v2.0.0-alpha.11",
+  "version": "v2.0.0-alpha.1",
   "developer": "lntb017",
   "description": "Banana replay bot: 2 players, .gdr macros, frame advance, rendering and Christmas mode",
   "repository": "https://github.com/VisualC5x/MOZ-UNIT-ALPHA",
@@ -50,6 +50,11 @@
       "type": "keybind",
       "name": "Stop",
       "default": "F8"
+    },
+    "render-cancel": {
+      "type": "keybind",
+      "name": "Cancel render",
+      "default": "F4"
     },
     "frame-advance": {
       "type": "keybind",

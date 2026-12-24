@@ -351,8 +351,8 @@ namespace {
         // ---- pages ----
         void macroPage() {
             auto& s = state();
-            backing(MID, 232.f, WIDE, 28.f);
-            label("Name", LEFT + 10.f, 232.f);
+            backing(MID, 234.f, WIDE, 28.f);
+            label("Name", LEFT + 10.f, 234.f);
             auto input = TextInput::create((WIDE - 84.f) / .8f, "Replay name", "ui.fnt"_spr);
             input->hideBG();
             input->setScale(.8f);
@@ -360,14 +360,14 @@ namespace {
             input->setFilter("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_[]+");
             input->setString(s.name);
             input->setCallback([](std::string const& v) { state().name = v; });
-            put(m_page, input, LEFT + 175.f + (WIDE - 314.f) / 2, 232.f);
+            put(m_page, input, LEFT + 175.f + (WIDE - 314.f) / 2, 234.f);
 
             bool normal = PlayLayer::get() && !s.twoPlayer;
             bool simple = normal || s.simple;
             if (simple) {
-                backing(MID, 194.f, WIDE, 36.f, 26);
-                label("SIMPLE MACRO", MID, 199.f, .5f, YELLOW, .5f);
-                label("Plain bot, no player picking", MID, 184.f, .3f, GREY, .5f);
+                backing(MID, 198.f, WIDE, 36.f, 26);
+                label("SIMPLE MACRO", MID, 203.f, .5f, YELLOW, .5f);
+                label("Plain bot, no player picking", MID, 188.f, .3f, GREY, .5f);
             }
             for (int p = 0; !simple && p < 2; p++) {
                 bool on = s.full || s.layer[p];
@@ -377,7 +377,7 @@ namespace {
                 put(face, pill(w, 36.f, on ? YELLOW : DARK), w / 2, 18.f);
                 put(face, text(p ? "PLAYER 2" : "PLAYER 1", .5f, on ? INK : ccWHITE), w / 2, 23.f);
                 put(face, text(fmt::format("{} inputs", best(p).in.size()), .3f, on ? INK : GREY), w / 2, 10.f);
-                add(face, LEFT + w / 2 + (w + 8.f) * p, 194.f, [this, p] {
+                add(face, LEFT + w / 2 + (w + 8.f) * p, 198.f, [this, p] {
                     auto& s = state();
                     if (s.full) return notify("Full macro: both players are locked together");
                     // only one player at a time
@@ -397,8 +397,8 @@ namespace {
 
             float x = LEFT + 26.f;
             float const gap = (WIDE - 52.f) / 5;
-            round("record", "Record", x, 145.f, 33.f, [this] { closeThen([] { startRecord(); }); }, s.mode == Mode::Record);
-            round("play", "Play", x += gap, 145.f, 33.f, [this] {
+            round("record", "Record", x, 150.f, 33.f, [this] { closeThen([] { startRecord(); }); }, s.mode == Mode::Record);
+            round("play", "Play", x += gap, 150.f, 33.f, [this] {
                 auto& s = state();
                 bool both = s.full || s.simple;
                 bool w1 = !s.twoPlayer || both || s.layer[0], w2 = s.twoPlayer && (both || s.layer[1]);
@@ -408,9 +408,9 @@ namespace {
                     });
                 closeThen([] { startPlay(); });
             }, s.mode == Mode::Play);
-            round("stop", "Stop", x += gap, 145.f, 33.f, [this] { stopBot(); refresh(); });
-            round("save", "Save", x += gap, 145.f, 33.f, [] { saveMacro(state().layer[0], state().layer[1]); });
-            round("load", "Load", x += gap, 145.f, 33.f, [this] {
+            round("stop", "Stop", x += gap, 150.f, 33.f, [this] { stopBot(); refresh(); });
+            round("save", "Save", x += gap, 150.f, 33.f, [] { saveMacro(state().layer[0], state().layer[1]); });
+            round("load", "Load", x += gap, 150.f, 33.f, [this] {
                 auto name = currentName();
                 loadAsync(macroDir() / (name + ".gdr"), state().layer[0], state().layer[1], [name](bool ok) {
                     auto& s = state();
@@ -418,7 +418,7 @@ namespace {
                     notify(ok ? "Loaded " + name : std::string("No saved macro with this name"));
                 });
             });
-            round("combine", "Combine", x += gap, 145.f, 33.f, [this] {
+            round("combine", "Combine", x += gap, 150.f, 33.f, [this] {
                 if (best(0).in.empty() || best(1).in.empty()) return notify("Record or load both players first");
                 auto& s = state();
                 s.name = s.fullName;
@@ -427,20 +427,32 @@ namespace {
                 s.full = ok;
                 s.combineOk = ok;
                 s.status = ok ? "COMBINED + SAVED: " + macroName(2) : std::string("COMBINED MACRO WAS NOT SAVED");
+                // both icons share one X in dual mode: a difference means the two
+                // takes ran at different speeds
+                auto pl = PlayLayer::get();
+                if (ok && pl && pl->m_player1 && !pl->m_player1->m_isPlatformer) {
+                    Track one = best(0), two = best(1);
+                    for (size_t f = 0; f < std::min(one.pos.size(), two.pos.size()); f++)
+                        if (one.pos[f].set && two.pos[f].set && std::abs(one.pos[f].x - two.pos[f].x) > 6.f) {
+                            s.combineOk = false;
+                            s.status = fmt::format("SAVED, BUT P1 AND P2 DRIFT APART AT FRAME {}: RE-RECORD ONE", f);
+                            break;
+                        }
+                }
                 if (ok) s.layer[0] = s.layer[1] = true;
                 refresh();
             });
 
             float const half = 130.f;
             bool left = s.full || !normal;
-            if (!normal && !s.full) button(s.simple ? "Use Player 1 / 2" : "Simple macro", MID - 70.f, 98.f, half, [this] {
+            if (!normal && !s.full) button(s.simple ? "Use Player 1 / 2" : "Simple macro", MID - 70.f, 103.f, half, [this] {
                 auto& s = state();
                 stopBot(true);
                 s.simple = !s.simple;
                 s.status.clear();
                 refresh();
             });
-            if (s.full) button("UNCOMBINE", MID - 70.f, 98.f, half, [this] {
+            if (s.full) button("UNCOMBINE", MID - 70.f, 103.f, half, [this] {
                 auto& s = state();
                 stopBot(true);
                 s.fullName = s.name;
@@ -455,19 +467,19 @@ namespace {
                 s.combineOk = true;
                 refresh();
             }, true);
-            if (PlayLayer::get()) button("Show players (2s)", left ? MID + 70.f : MID, 98.f, half, [this] {
+            if (PlayLayer::get()) button("Show players (2s)", left ? MID + 70.f : MID, 103.f, half, [this] {
                 queueInMainThread([self = Ref(this)] { if (self->getParent()) Marker::show(self); });
             });
             if (!s.status.empty()) {
                 put(m_page, pill(WIDE, 18.f, s.combineOk ? ccColor3B { 40, 150, 70 } : ccColor3B { 190, 50, 45 }, 235), MID, 77.f);
                 put(m_page, fit(text(s.status, .34f), WIDE - 16.f), MID, 77.f);
             }
-            speedRow(55.f);
+            speedRow(49.f);
             auto level = PlayLayer::get();
             std::string hint = !level ? "Open a level to record or play"
                 : state().twoPlayer ? "2 player level: players are separate"
                 : "Normal level: everything goes to Player 1";
-            label(hint, MID, 24.f, .34f, GREY, .5f);
+            label(hint, MID, 21.f, .34f, GREY, .5f);
         }
 
         // a closed drop-down: current choice and an arrow
@@ -733,12 +745,12 @@ namespace {
         void keysPage() {
             static std::pair<char const*, char const*> const binds[] = {
                 { "Open menu", "open-menu" }, { "Record", "record" }, { "Play", "play" },
-                { "Stop", "stop" }, { "Frame advance", "frame-advance" }, { "Step (hold)", "step-frame" },
+                { "Stop / save render", "stop" }, { "Cancel render", "render-cancel" }, { "Frame advance", "frame-advance" }, { "Step (hold)", "step-frame" },
                 { "Speed slot 1", "speed-1" }, { "Speed slot 2", "speed-2" },
             };
             float y = 232.f;
             for (auto [name, key] : binds) {
-                backing(MID, y, WIDE, 24.f);
+                backing(MID, y, WIDE, 23.f);
                 label(name, LEFT + 10.f, y);
                 auto setting = std::static_pointer_cast<KeybindSettingV3>(Mod::get()->getSetting(key));
                 auto const& value = setting->getValue();
@@ -749,9 +761,9 @@ namespace {
                     state().capturingKey = true;
                     refresh();
                 }, waiting);
-                y -= 26.f;
+                y -= 25.f;
             }
-            label("Esc cancels, Backspace clears", MID, 14.f, .34f, GREY, .5f);
+            label("Esc cancels, Backspace clears", MID, 11.f, .34f, GREY, .5f);
         }
 
         void settingsPage() {
@@ -793,7 +805,7 @@ namespace {
                 m_tabIcons[i]->setColor(i == m_tab ? INK : YELLOW);
             }
             m_highlight->stopAllActions();
-            m_highlight->runAction(CCEaseSineOut::create(CCMoveTo::create(.28f, { 53.f, 232.f - 31.f * m_tab })));
+            m_highlight->runAction(CCEaseSineOut::create(CCMoveTo::create(.28f, { 53.f, 232.f - 28.f * m_tab })));
 
             switch (m_tab) {
                 case 0: macroPage(); break;
@@ -871,7 +883,7 @@ namespace {
             m_title = text("Macro", .72f);
             put(m_mainLayer, m_title, LEFT, 267.f, 0.f);
 
-            m_highlight = pill(96.f, 27.f, YELLOW);
+            m_highlight = pill(96.f, 24.f, YELLOW);
             m_highlight->setPosition({ 53.f, 232.f });
             m_mainLayer->addChild(m_highlight);
             auto tabs = CCMenu::create();
@@ -879,15 +891,15 @@ namespace {
             m_mainLayer->addChild(tabs, 3);
             for (int i = 0; i < 8; i++) {
                 auto face = CCNode::create();
-                face->setContentSize({ 96.f, 27.f });
-                auto pic = icon(fmt::format("{}/{}.png", Mod::get()->getID(), i < 7 ? TAB_ICONS[i] : "play").c_str(), 13.f, YELLOW);
-                put(face, pic, 17.f, 13.5f);
-                auto name = text(TABS[i], .4f);
-                put(face, name, 30.f, 13.5f, 0.f);
+                face->setContentSize({ 96.f, 24.f });
+                auto pic = icon(fmt::format("{}/{}.png", Mod::get()->getID(), i < 7 ? TAB_ICONS[i] : "play").c_str(), 12.f, YELLOW);
+                put(face, pic, 17.f, 12.f);
+                auto name = text(TABS[i], .38f);
+                put(face, name, 30.f, 12.f, 0.f);
                 m_tabIcons.push_back(pic);
                 m_tabLabels.push_back(name);
                 auto b = item(face, [this, i] { select(i); });
-                b->setPosition({ 53.f, 232.f - 31.f * i });
+                b->setPosition({ 53.f, 232.f - 28.f * i });
                 tabs->addChild(b);
             }
             // Christmas mode switch, top right
@@ -919,7 +931,7 @@ namespace {
             m_sort = s_place.sort;
             m_search = s_place.search;
             m_scrolled = s_place.scrolled;
-            m_highlight->setPosition({ 53.f, 232.f - 31.f * m_tab });
+            m_highlight->setPosition({ 53.f, 232.f - 28.f * m_tab });
             if (m_tab == 1) reload();
             m_keys = KeyboardInputEvent().listen([this](KeyboardInputData& data) { return this->onKey(data); }, -1000);
             build();

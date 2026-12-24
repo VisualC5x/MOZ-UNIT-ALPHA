@@ -64,9 +64,10 @@ $execute {
     on("play", [](bool down, bool repeat) { if (down && !repeat && PlayLayer::get() && !render::active()) startPlay(); });
     on("stop", [](bool down, bool repeat) {
         if (!down || repeat) return;
-        if (render::active()) { render::cancel(); stopBot(true); }
+        if (render::active()) render::request(true);
         else stopBot();
     });
+    on("render-cancel", [](bool down, bool repeat) { if (down && !repeat) render::request(false); });
     on("frame-advance", [](bool down, bool repeat) { if (down && !repeat && PlayLayer::get()) toggleAdvance(); });
     // no repeat: one press toggles once, a release always arrives
     on("speed-1", [](bool down, bool repeat) { if (!repeat && (!down || PlayLayer::get())) speedInput(0, down); });
